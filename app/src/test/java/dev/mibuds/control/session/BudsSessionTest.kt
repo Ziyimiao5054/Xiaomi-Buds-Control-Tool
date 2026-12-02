@@ -37,6 +37,34 @@ class BudsSessionTest {
     }
 
     @Test
+    fun `mode switch shows up before the earbuds answer`() {
+        connect()
+        session.setAncMode(AncMode.NOISE_CANCELLING)
+        // 立刻可见：磁贴与卡片不等设备回报
+        assertEquals(AncMode.NOISE_CANCELLING, session.state.value.ancMode)
+        // 同时发出了写入与一次回读
+        val opcodes = emitted().map { it.opcode }
+        assertEquals(Opcode.ANC, opcodes.last { it != Opcode.GET_CONFIG })
+        assertEquals(Opcode.GET_CONFIG, emitted().last().opcode)
+    }
+
+    @Test
+    fun `stale mode report does not flip the pending choice`() {
+        connect()
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.REPORT_STATUS.code, 0x01, "02040000".hexToBytes()))
+        assertEquals(AncMode.OFF, session.state.value.ancMode)
+
+        session.setAncMode(AncMode.NOISE_CANCELLING)
+        // 写入尚未生效，耳机先回推旧的「关闭」
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.REPORT_STATUS.code, 0x02, "02040000".hexToBytes()))
+        assertEquals(AncMode.NOISE_CANCELLING, session.state.value.ancMode)
+
+        // 耳机确认后保持
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.REPORT_STATUS.code, 0x03, "0204010a".hexToBytes()))
+        assertEquals(AncMode.NOISE_CANCELLING, session.state.value.ancMode)
+    }
+
+    @Test
     fun `handshake acknowledges and initialises`() {
         session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
         assertEquals(1, sent.size)

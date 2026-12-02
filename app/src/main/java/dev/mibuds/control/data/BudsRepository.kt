@@ -150,6 +150,47 @@ class BudsRepository private constructor(context: Context) {
     }
 
     /** Refresh is also the retry action: a failed session requires a fresh socket + handshake. */
+    /** Control-centre helpers: each one reads the current state and applies the next value. */
+    fun cycleAncMode() {
+        val next = when (state.value.ancMode) {
+            AncMode.OFF -> AncMode.NOISE_CANCELLING
+            AncMode.NOISE_CANCELLING -> AncMode.TRANSPARENCY
+            AncMode.TRANSPARENCY -> AncMode.OFF
+        }
+        session.setAncMode(next)
+    }
+
+    fun cycleScene() {
+        val next = when (state.value.scene) {
+            null, Scene.OFF -> Scene.TRANSIT
+            Scene.TRANSIT -> Scene.AIRPLANE
+            Scene.AIRPLANE -> Scene.OFF
+        }
+        session.setScene(next)
+    }
+
+    fun cycleSoundPreset() {
+        val order = listOf(
+            SoundPreset.BALANCED,
+            SoundPreset.VOICE,
+            SoundPreset.BASS,
+            SoundPreset.TREBLE,
+        )
+        val index = order.indexOf(state.value.soundPreset).takeIf { it >= 0 } ?: -1
+        session.setSoundPreset(order[(index + 1) % order.size])
+    }
+
+    /**
+     * Head tracking only works under Xiaomi spatial audio, so enabling it switches the mode first;
+     * switching to Dolby later turns tracking off again inside the session.
+     */
+    fun setHeadTrackingWithExclusive(enabled: Boolean) {
+        if (enabled && state.value.audioMode != AudioMode.XIAOMI) {
+            session.setAudioMode(AudioMode.XIAOMI)
+        }
+        session.setHeadTracking(enabled)
+    }
+
     fun refreshConfigs() = synchronized(connectionLock) {
         if (state.value.connection == ConnectionPhase.Ready && link != null) {
             session.refreshConfigs()

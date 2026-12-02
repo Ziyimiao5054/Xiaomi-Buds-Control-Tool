@@ -1515,6 +1515,11 @@ private fun AboutSheet(appVersion: String, onDismiss: () -> Unit) {
                 "一款 MIT 开源的小米耳机控制软件。",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Text(
+                "非小米官方产品，名称与界面中的「小米」「REDMI」仅用于说明所适用的产品对象，与小米、红米无隶属或背书关系。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             OutlinedButton(
                 onClick = { licencesOpen = true },
@@ -1559,7 +1564,7 @@ private val LICENCED_COMPONENTS = listOf(
     LicenceEntry(
         "Material Symbols",
         "Apache License 2.0",
-        "界面图标（noise_aware、hearing、travel、subway、graphic_eq 等）",
+        "界面图标与项目 logo（noise_aware、hearing、travel、subway、graphic_eq 等）",
     ),
 )
 

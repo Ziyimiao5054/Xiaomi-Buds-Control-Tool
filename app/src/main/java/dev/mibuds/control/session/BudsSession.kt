@@ -57,6 +57,8 @@ class BudsSession(
     private var presetAttempts = 0
     private var pendingGains: List<Int>? = null
     private var pendingTransparency: TransparencyLevel? = null
+    private var pendingAncMode: AncMode? = null
+    private var ancModeJob: Job? = null
     private var transparencyJob: Job? = null
     private var audioAttempts = 0
 
@@ -203,6 +205,14 @@ class BudsSession(
             }
 
             is ProtocolEvent.AmbientMode -> _state.update { current ->
+                val pending = pendingAncMode
+                // 写入尚未生效前，耳机可能先回推旧模式；此时保留用户的选择，避免状态反转。
+                if (pending != null && event.mode != pending) return@update current
+                if (pending != null) {
+                    pendingAncMode = null
+                    ancModeJob?.cancel()
+                    ancModeJob = null
+                }
                 val forcedByScene = event.mode == AncMode.OFF &&
                     current.scene != null && current.scene != Scene.OFF &&
                     current.ancMode != AncMode.OFF
@@ -213,6 +223,13 @@ class BudsSession(
             }
 
             is ProtocolEvent.AmbientLevel -> _state.update { current ->
+                val pending = pendingAncMode
+                if (pending != null && event.mode != pending) return@update current
+                if (pending != null) {
+                    pendingAncMode = null
+                    ancModeJob?.cancel()
+                    ancModeJob = null
+                }
                 when (event.mode) {
                     // Level only means something for the mode it arrived with (report §11.3).
                     AncMode.NOISE_CANCELLING -> current.copy(
@@ -366,13 +383,37 @@ class BudsSession(
 
     // ---- user commands ---------------------------------------------------------------
 
+    /**
+     * Mode switch: the tile and the ambient card move on the tap itself, the write goes out, and
+     * the device's `0x0B` report confirms it. A report carrying the *previous* mode is ignored while
+     * the request is pending; if nothing confirms within [ANC_CONFIRM_TIMEOUT_MS] the interface
+     * falls back to the value it had before the tap.
+     */
     fun setAncMode(mode: AncMode) {
         val current = _state.value
         if (current.scene != null && current.scene != Scene.OFF) {
             _state.update { it.copy(lastError = "场景开启时模式由耳机接管，请先关闭场景") }
             return
         }
+        if (pendingAncMode == mode) return
+        if (pendingAncMode == null && current.ancMode == mode) return
+
+        val previous = current.ancMode
+        pendingAncMode = mode
+        _state.update { it.copy(ancMode = mode) }
         send(codec.setAncMode(nextSequence(), mode))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.AMBIENT_LEVEL)))
+
+        ancModeJob?.cancel()
+        ancModeJob = scope?.launch {
+            delay(ANC_CONFIRM_TIMEOUT_MS)
+            if (pendingAncMode == mode) {
+                pendingAncMode = null
+                _state.update {
+                    it.copy(ancMode = previous, lastError = "模式未生效，已恢复上次设置")
+                }
+            }
+        }
     }
 
     fun setAncLevel(level: Int) {
@@ -595,5 +636,6 @@ class BudsSession(
 
         /** How long the UI keeps the optimistic transparency value before falling back. */
         const val TRANSPARENCY_CONFIRM_TIMEOUT_MS = 1_200L
+    const val ANC_CONFIRM_TIMEOUT_MS = 1_500L
     }
 }

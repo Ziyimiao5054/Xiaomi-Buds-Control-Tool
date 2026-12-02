@@ -1,6 +1,8 @@
 MiBudsControl — 第三方组件与许可声明
 =====================================
 
+本应用为独立开发，非小米或红米官方产品。名称与界面中出现的「小米」「REDMI」仅用于说明所适用的产品对象，与小米、红米不存在隶属、合作、授权或背书关系。
+
 本应用包含以下第三方组件，按各自许可证使用：
 
 AndroidX / Jetpack Compose（material3、ui、foundation、activity、lifecycle、core）
@@ -12,10 +14,12 @@ Kotlin / kotlinx.coroutines
   版权所有 (C) JetBrains s.r.o.
   许可证：Apache License 2.0
 
-Material Symbols（图标 ic_noise_aware、ic_equalizer）
+Material Symbols（界面图标与项目 logo，取自 Material 3 Expressive 图标集）
   版权所有 (C) Google LLC
   许可证：Apache License 2.0
   https://fonts.google.com/icons
+  说明：Apache-2.0 授予的是著作权许可，不包含商标许可；本项目使用该图标不代表
+  Google 的认可或背书，也未使用 Google 的名称或标志作为项目标识。
 
 JUnit 4（仅单元测试，不随应用分发）
   许可证：Eclipse Public License 1.0
@@ -29,5 +33,6 @@ JUnit 4（仅单元测试，不随应用分发）
 本轮配置编解码重写未打开上游源码；会话与 RFCOMM 为既有自研实现。
 报告包含早期参考实现交叉验证的历史记录，具体来源边界及验证见
 docs/70-协议层重写方案.md 和 docs/90-clean-room验收.md。
-工具链、refs 调研资料及业主提供的 logo 不因项目 MIT 声明而重新授权；
-logo 来源与授权仍待业主补充。详见 docs/60-许可证审计.md。
+工具链、refs 调研资料不因项目 MIT 声明而重新授权。
+项目 logo 由 Material Symbols 图标组成，按 Apache-2.0 使用，来源如上。
+详见 docs/60-许可证审计.md。

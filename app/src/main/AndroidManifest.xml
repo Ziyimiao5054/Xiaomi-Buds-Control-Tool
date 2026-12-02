@@ -53,6 +53,52 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+
+        <!-- 控制中心磁贴：AncModeTile -->
+        <service
+            android:name=".service.AncModeTile"
+            android:exported="true"
+            android:icon="@drawable/ic_noise_aware"
+            android:label="@string/tile_anc"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- 控制中心磁贴：HeadTrackingTile -->
+        <service
+            android:name=".service.HeadTrackingTile"
+            android:exported="true"
+            android:icon="@drawable/ic_hearing"
+            android:label="@string/tile_tracking"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- 控制中心磁贴：SceneTile -->
+        <service
+            android:name=".service.SceneTile"
+            android:exported="true"
+            android:icon="@drawable/ic_subway"
+            android:label="@string/tile_scene"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- 控制中心磁贴：SoundPresetTile -->
+        <service
+            android:name=".service.SoundPresetTile"
+            android:exported="true"
+            android:icon="@drawable/ic_equalizer"
+            android:label="@string/tile_preset"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>
