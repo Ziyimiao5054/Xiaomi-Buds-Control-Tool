@@ -5,6 +5,7 @@ import dev.mibuds.control.data.*
 // Independent configuration dictionary, derived from captures + RE report (§8–10).
 object ConfigIds {
     const val GESTURES = 0x02
+    const val SOUND_PRESET = 0x07
     const val FIND_BUDS = 0x09
     const val LONG_GESTURES = 0x0A
     const val AMBIENT_LEVEL = 0x0B
@@ -49,8 +50,10 @@ internal object ConfigDictionary {
         ConfigIds.AUDIO_MODE to ConfigCodec(1) { listOf(ProtocolEvent.AudioModeChanged(it.single())) },
         // Write-only port: no read-back on 0x1D itself, the state comes from 0x1E.
         ConfigIds.AUDIO_MODE_WRITE to ConfigCodec(1),
-        ConfigIds.HEAD_TRACKING to ConfigCodec(1) { listOf(ProtocolEvent.HeadTrackingChanged(it.single() != 0)) },
+        /** Inverted flag on this firmware: 0 means tracking on, 1 means off. */
+        ConfigIds.HEAD_TRACKING to ConfigCodec(1) { listOf(ProtocolEvent.HeadTrackingChanged(it.single() == 0)) },
         ConfigIds.FIND_BUDS to ConfigCodec(2),
+        ConfigIds.SOUND_PRESET to ConfigCodec(1) { listOf(ProtocolEvent.SoundPresetChanged(SoundPreset.fromWire(it.single()))) },
         ConfigIds.DEVICE_TIME to ConfigCodec(4),
         ConfigIds.COMPAT_FLAG to ConfigCodec(1),
     )

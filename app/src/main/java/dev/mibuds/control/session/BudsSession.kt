@@ -5,8 +5,15 @@ import dev.mibuds.control.data.AncMode
 import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.BudsUiState
 import dev.mibuds.control.data.ConnectionPhase
+import dev.mibuds.control.data.Ear
+import dev.mibuds.control.data.Eq
+import dev.mibuds.control.data.GestureAction
+import dev.mibuds.control.data.GestureBinding
+import dev.mibuds.control.data.GestureType
+import dev.mibuds.control.data.LongPressMask
 import dev.mibuds.control.data.Scene
 import dev.mibuds.control.data.SoundMode
+import dev.mibuds.control.data.SoundPreset
 import dev.mibuds.control.data.TransparencyLevel
 import dev.mibuds.control.protocol.Buds8ProCodec
 import dev.mibuds.control.protocol.BudsMessage
@@ -14,6 +21,10 @@ import dev.mibuds.control.protocol.ConfigIds
 import dev.mibuds.control.protocol.MessageType
 import dev.mibuds.control.protocol.Opcode
 import dev.mibuds.control.protocol.ProtocolEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +42,7 @@ import kotlinx.coroutines.flow.update
  */
 class BudsSession(
     private val codec: Buds8ProCodec = Buds8ProCodec(),
+    private val scope: CoroutineScope? = null,
 ) {
     private val _state = MutableStateFlow(BudsUiState())
     val state: StateFlow<BudsUiState> = _state.asStateFlow()
@@ -40,6 +52,11 @@ class BudsSession(
     private var initialized = false
     private var pendingAudioMode: AudioMode? = null
     private var pendingHeadTracking: Boolean? = null
+    private var pendingPreset: SoundPreset? = null
+    private var presetAttempts = 0
+    private var pendingGains: List<Int>? = null
+    private var pendingTransparency: TransparencyLevel? = null
+    private var transparencyJob: Job? = null
     private var audioAttempts = 0
 
     fun attach(sink: (ByteArray) -> Unit) {
@@ -155,6 +172,7 @@ class BudsSession(
 
     // ---- event application -----------------------------------------------------------
 
+
     private fun apply(event: ProtocolEvent) {
         when (event) {
             is ProtocolEvent.DeviceInfo -> _state.update {
@@ -191,9 +209,21 @@ class BudsSession(
                         ancLevelKnown = true,
                     )
 
-                    AncMode.TRANSPARENCY -> current.copy(
-                        transparencyLevel = TransparencyLevel.fromWire(event.level),
-                    )
+                    AncMode.TRANSPARENCY -> {
+                        transparencyJob?.cancel()
+                        transparencyJob = null
+                        val requested = pendingTransparency
+                        pendingTransparency = null
+                        val confirmed = TransparencyLevel.fromWire(event.level)
+                        current.copy(
+                            transparencyLevel = confirmed ?: current.transparencyLevel,
+                            lastError = if (requested != null && confirmed != null && confirmed != requested) {
+                                "通透档位未生效，已恢复上次设置"
+                            } else {
+                                current.lastError
+                            },
+                        )
+                    }
 
                     AncMode.OFF -> current
                 }
@@ -223,6 +253,49 @@ class BudsSession(
             is ProtocolEvent.AdaptiveSound -> _state.update { it.copy(adaptiveSound = event.enabled) }
 
             is ProtocolEvent.SoundModeChanged -> _state.update { it.copy(soundMode = event.mode) }
+
+            is ProtocolEvent.SoundPresetChanged -> _state.update { current ->
+                val pending = pendingPreset
+                when {
+                    event.preset == null -> current
+                    pending == null -> current.copy(soundPreset = event.preset)
+                    event.preset == pending -> {
+                        pendingPreset = null
+                        current.copy(soundPreset = event.preset)
+                    }
+
+                    presetAttempts < PRESET_ATTEMPTS -> {
+                        presetAttempts++
+                        send(codec.setSoundPreset(nextSequence(), pending))
+                        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.SOUND_PRESET)))
+                        current
+                    }
+
+                    else -> {
+                        pendingPreset = null
+                        current.copy(
+                            soundPreset = event.preset,
+                            lastError = "音效预设切换未生效：耳机仍为「${event.preset.label}」",
+                        )
+                    }
+                }
+            }
+
+            is ProtocolEvent.EqCurveChanged -> _state.update { current ->
+                pendingGains?.let { pendingGains = null }
+                current.copy(eqGains = event.gains, eqCurveHex = null)
+            }
+
+            is ProtocolEvent.GesturesChanged -> _state.update { current ->
+                current.copy(
+                    gestures = event.bindings.associateBy { it.type },
+                    gestureConfigHex = null,
+                )
+            }
+
+            is ProtocolEvent.LongPressMaskChanged -> _state.update { current ->
+                current.copy(longPressMask = event.left to event.right, longGestureConfigHex = null)
+            }
 
             is ProtocolEvent.AudioModeChanged -> _state.update { current ->
                 val actual = AudioMode.fromWire(event.value)
@@ -300,8 +373,36 @@ class BudsSession(
         send(codec.setAncLevel(nextSequence(), level))
     }
 
-    fun setTransparencyLevel(level: TransparencyLevel) =
+    /**
+     * Transparency preset. The pill moves immediately, the write goes out, and the device's own
+     * `0x0B` report confirms it; if nothing confirms within [TRANSPARENCY_CONFIRM_TIMEOUT_MS] the
+     * UI falls back to the value it had before the tap. Rapid repeat taps on the same target are
+     * ignored while one request is in flight.
+     */
+    fun setTransparencyLevel(level: TransparencyLevel) {
+        val current = _state.value
+        if (pendingTransparency == level) return
+        if (pendingTransparency == null && current.transparencyLevel == level) return
+
+        val previous = current.transparencyLevel
+        pendingTransparency = level
+        _state.update { it.copy(transparencyLevel = level) }
         send(codec.setTransparencyLevel(nextSequence(), level))
+
+        transparencyJob?.cancel()
+        transparencyJob = scope?.launch {
+            delay(TRANSPARENCY_CONFIRM_TIMEOUT_MS)
+            if (pendingTransparency == level) {
+                pendingTransparency = null
+                _state.update {
+                    it.copy(
+                        transparencyLevel = previous,
+                        lastError = "通透档位未生效，已恢复上次设置",
+                    )
+                }
+            }
+        }
+    }
 
     /**
      * Switches that the firmware does **not** echo back (0x29 / 0x66 / 0x67 have no push path on
@@ -327,6 +428,42 @@ class BudsSession(
     }
 
     fun setSoundMode(mode: SoundMode) = send(codec.setSoundMode(nextSequence(), mode))
+
+    /**
+     * Sound preset (`0x07`). The stock app reads it back right after writing, because the firmware
+     * silently ignores some transitions; the same retry/verify loop is used here.
+     */
+    fun setSoundPreset(preset: SoundPreset) {
+        pendingPreset = preset
+        presetAttempts = 1
+        _state.update { it.copy(soundPreset = preset) }
+        send(codec.setSoundPreset(nextSequence(), preset))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.SOUND_PRESET)))
+    }
+
+    /** Writes the whole ten-band curve; the firmware has no single-band write. */
+    fun setEqGains(gains: List<Int>) {
+        require(gains.size == Eq.BANDS) { "expected ${Eq.BANDS} bands" }
+        val normalised = gains.map(Eq::coerce)
+        pendingGains = normalised
+        _state.update { it.copy(eqGains = normalised) }
+        send(codec.writeEqCurve(nextSequence(), normalised))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.EQ_CURVE)))
+    }
+
+    /** Updates one band and resends the whole curve, matching how the firmware expects it. */
+    fun setEqGain(index: Int, gainDb: Int) {
+        val current = _state.value.eqGains ?: Eq.flat()
+        setEqGains(current.toMutableList().also { it[index] = Eq.coerce(gainDb) })
+    }
+
+    /** Reset uses its own short command; the curve is read back because the command says nothing. */
+    fun resetEq() {
+        pendingGains = Eq.flat()
+        _state.update { it.copy(eqGains = Eq.flat()) }
+        send(codec.resetEq(nextSequence()))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.EQ_CURVE)))
+    }
 
     fun refreshConfigs() = send(codec.getConfigs(nextSequence(), BudsUiState.CONFIG_IDS))
 
@@ -380,6 +517,31 @@ class BudsSession(
     }
 
     /** Starts or stops the "find my earbuds" ring; it is a one-shot command, not a state. */
+    /**
+     * Writes one gesture for a single earbud and reads it back: the firmware never pushes these,
+     * so the read is the only confirmation. The other side keeps its current value.
+     */
+    fun setGesture(type: GestureType, ear: Ear, action: GestureAction) {
+        val binding = _state.value.gestures?.get(type)
+        val left = if (ear == Ear.LEFT) action.wire else binding?.left ?: action.wire
+        val right = if (ear == Ear.RIGHT) action.wire else binding?.right ?: action.wire
+        _state.update { current ->
+            current.copy(gestures = current.gestures.orEmpty() + (type to GestureBinding(type, left, right)))
+        }
+        send(codec.writeGesture(nextSequence(), type, left, right))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.GESTURES)))
+    }
+
+    /** Toggles one bit of the long-press noise cycle per earbud and reads it back. */
+    fun toggleLongPressCycle(ear: Ear, bit: Int) {
+        val current = _state.value.longPressMask ?: (LongPressMask.ALL to LongPressMask.ALL)
+        val left = if (ear == Ear.LEFT) LongPressMask.toggle(current.first, bit) else current.first
+        val right = if (ear == Ear.RIGHT) LongPressMask.toggle(current.second, bit) else current.second
+        _state.update { it.copy(longPressMask = left to right) }
+        send(codec.writeLongPressMask(nextSequence(), left, right))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.LONG_GESTURES)))
+    }
+
     fun setFindBuds(start: Boolean) {
         _state.update { it.copy(findingBuds = start) }
         send(codec.setFindBuds(nextSequence(), start))
@@ -402,5 +564,9 @@ class BudsSession(
     private companion object {
         /** One write plus up to two retries before the read-back is treated as authoritative. */
         const val AUDIO_MODE_ATTEMPTS = 3
+        const val PRESET_ATTEMPTS = 3
+
+        /** How long the UI keeps the optimistic transparency value before falling back. */
+        const val TRANSPARENCY_CONFIRM_TIMEOUT_MS = 1_200L
     }
 }

@@ -61,10 +61,10 @@ class BudsSessionTest {
         assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[3].opcode)
 
         val configs = frames.drop(4)
-        assertEquals(13, configs.size)
+        assertEquals(14, configs.size)
         assertTrue(configs.all { it.opcode == Opcode.GET_CONFIG })
         assertEquals(
-            listOf(0x02, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
+            listOf(0x02, 0x07, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
             configs.map { it.payload[1].toInt() and 0xFF },
         )
         assertEquals("0002", configs[0].payload.toHex())
@@ -334,7 +334,64 @@ class BudsSessionTest {
         session.setAudioMode(dev.mibuds.control.data.AudioMode.DOLBY)
         val frames = emitted().drop(before)
         assertEquals(false, session.state.value.headTracking)
-        assertTrue(frames.any { it.opcode == Opcode.SET_CONFIG && it.payload.toHex() == "03006800" })
+        assertTrue(frames.any { it.opcode == Opcode.SET_CONFIG && it.payload.toHex() == "03006801" })
+    }
+
+    @Test
+    fun `preset write is retried until the read-back agrees`() {
+        connect()
+        session.setSoundPreset(dev.mibuds.control.data.SoundPreset.BASS)
+        val first = emitted().filter { it.opcode == Opcode.SET_CONFIG }.map { it.payload.toHex() }
+        assertTrue(first.contains("03000705"))
+
+        val before = emitted().size
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x60, "03000701".hexToBytes()))
+        val retry = emitted().drop(before)
+        assertTrue(retry.any { it.opcode == Opcode.SET_CONFIG && it.payload.toHex() == "03000705" })
+
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x62, "03000705".hexToBytes()))
+        assertEquals(dev.mibuds.control.data.SoundPreset.BASS, session.state.value.soundPreset)
+        assertNull(session.state.value.lastError)
+    }
+
+    @Test
+    fun `transparency reacts immediately and confirms from the device report`() {
+        connect()
+        session.setTransparencyLevel(dev.mibuds.control.data.TransparencyLevel.VOICE)
+        // Optimistic: the pill moves before the earbuds answer.
+        assertEquals(dev.mibuds.control.data.TransparencyLevel.VOICE, session.state.value.transparencyLevel)
+
+        session.handle(
+            BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x70, "04000b0201".hexToBytes()),
+        )
+        assertEquals(dev.mibuds.control.data.TransparencyLevel.VOICE, session.state.value.transparencyLevel)
+        assertNull(session.state.value.lastError)
+    }
+
+    @Test
+    fun `repeated transparency taps on the same target send one frame`() {
+        connect()
+        repeat(4) { session.setTransparencyLevel(dev.mibuds.control.data.TransparencyLevel.AMBIENT) }
+        val writes = emitted().filter {
+            it.opcode == Opcode.SET_CONFIG && it.payload.toHex() == "04000b0202"
+        }
+        assertEquals(1, writes.size)
+    }
+
+    @Test
+    fun `transparency falls back when the earbuds never answer`() {
+        val scoped = BudsSession(scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default))
+        val frames = mutableListOf<ByteArray>()
+        scoped.attach { frames += it }
+        scoped.handle(BudsMessage(MessageType.EARBUDS_REQUEST, Opcode.AUTH_CONFIRM.code, 0x01, byteArrayOf(0x01)))
+        scoped.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x02, byteArrayOf(0x0B, 0x00) + "vela os earbuds".toByteArray()))
+
+        scoped.setTransparencyLevel(dev.mibuds.control.data.TransparencyLevel.VOICE)
+        assertEquals(dev.mibuds.control.data.TransparencyLevel.VOICE, scoped.state.value.transparencyLevel)
+
+        Thread.sleep(1_600)
+        assertNull(scoped.state.value.transparencyLevel)
+        assertNotNull(scoped.state.value.lastError)
     }
 
     @Test

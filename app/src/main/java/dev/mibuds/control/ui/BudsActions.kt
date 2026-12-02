@@ -1,9 +1,13 @@
 package dev.mibuds.control.ui
 
 import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.Ear
+import dev.mibuds.control.data.GestureAction
+import dev.mibuds.control.data.GestureType
 import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.Scene
 import dev.mibuds.control.data.SoundMode
+import dev.mibuds.control.data.SoundPreset
 import dev.mibuds.control.data.TransparencyLevel
 
 /**
@@ -22,6 +26,12 @@ class BudsActions(
     val setScene: (Scene) -> Unit = {},
     val setAdaptiveSound: (Boolean) -> Unit = {},
     val setSoundMode: (SoundMode) -> Unit = {},
+    val setSoundPreset: (SoundPreset) -> Unit = {},
+    val setEqGain: (Int, Int) -> Unit = { _, _ -> },
+    val setEqGains: (List<Int>) -> Unit = {},
+    val setGesture: (GestureType, Ear, GestureAction) -> Unit = { _, _, _ -> },
+    val toggleLongPressCycle: (Ear, Int) -> Unit = { _, _ -> },
+    val resetEq: () -> Unit = {},
     val setAudioMode: (AudioMode) -> Unit = {},
     val setHeadTracking: (Boolean) -> Unit = {},
     val setFindBuds: (Boolean) -> Unit = {},

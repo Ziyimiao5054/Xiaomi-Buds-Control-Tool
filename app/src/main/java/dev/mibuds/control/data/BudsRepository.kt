@@ -28,7 +28,7 @@ class BudsRepository private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val session = BudsSession()
+    private val session = BudsSession(scope = scope)
     private var link: BudsLink? = null
     private var attachedAddress: String? = null
     private var targetDevice: BluetoothDevice? = null
@@ -166,6 +166,19 @@ class BudsRepository private constructor(context: Context) {
     fun setAdaptiveSound(enabled: Boolean) = session.setAdaptiveSound(enabled)
 
     fun setSoundMode(mode: SoundMode) = session.setSoundMode(mode)
+
+    fun setSoundPreset(preset: SoundPreset) = session.setSoundPreset(preset)
+
+    fun setEqGain(index: Int, gainDb: Int) = session.setEqGain(index, gainDb)
+
+    fun setEqGains(gains: List<Int>) = session.setEqGains(gains)
+
+    fun resetEq() = session.resetEq()
+
+    fun setGesture(type: GestureType, ear: Ear, action: GestureAction) =
+        session.setGesture(type, ear, action)
+
+    fun toggleLongPressCycle(ear: Ear, bit: Int) = session.toggleLongPressCycle(ear, bit)
 
     fun setAudioMode(mode: AudioMode) = session.setAudioMode(mode)
 

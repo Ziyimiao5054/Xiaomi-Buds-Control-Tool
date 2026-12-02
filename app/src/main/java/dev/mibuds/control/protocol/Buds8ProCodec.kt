@@ -47,10 +47,92 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
         writeConfig(sequence, ConfigIds.ADAPTIVE_SOUND, if (enabled) 1 else 0)
     fun setSoundMode(sequence: Byte, mode: SoundMode) =
         writeConfig(sequence, ConfigIds.SOUND_MODE, mode.first, mode.second)
+    fun setSoundPreset(sequence: Byte, preset: SoundPreset) =
+        writeConfig(sequence, ConfigIds.SOUND_PRESET, preset.wire)
+
+    /**
+     * Ten-band curve, written as a whole. Captured shape:
+     * `24 00 37 05 01 01 0A | (freq BE16, gain) × 10` — the firmware never accepts single bands.
+     */
+    fun writeEqCurve(sequence: Byte, gains: List<Int>): ByteArray {
+        require(gains.size == Eq.BANDS) { "expected ${Eq.BANDS} bands, got ${gains.size}" }
+        val body = ByteArrayOutputStream()
+        body.write(ConfigIds.EQ_CURVE)
+        body.write(0x05)
+        body.write(0x01)
+        body.write(0x01)
+        body.write(0x0A)
+        Eq.FREQUENCIES.forEachIndexed { index, frequency ->
+            body.write((frequency ushr 8) and 0xFF)
+            body.write(frequency and 0xFF)
+            body.write(Eq.encodeGain(gains[index]))
+        }
+        return request(Opcode.SET_CONFIG, sequence, tlv(0, body.toByteArray()))
+    }
+
+    /** Reset is its own short command (`06 00 37 04 01 01 01`), not an all-zero curve. */
+    fun resetEq(sequence: Byte) =
+        request(Opcode.SET_CONFIG, sequence, tlv(0, byteArrayOf(ConfigIds.EQ_CURVE.toByte(), 0x04, 0x01, 0x01, 0x01)))
+
+    /** Gesture write: `05 00 02 <type> <L> <R>`, with 0xFF meaning "leave this side alone". */
+    fun writeGesture(sequence: Byte, type: GestureType, left: Int, right: Int): ByteArray {
+        require(left in 0..255 && right in 0..255)
+        return request(
+            Opcode.SET_CONFIG,
+            sequence,
+            tlv(0, byteArrayOf(ConfigIds.GESTURES.toByte(), type.wire.toByte(), left.toByte(), right.toByte())),
+        )
+    }
+
+    /** Long-press noise cycle: `03 00 0A <L> <R>`, bit mask per earbud. */
+    fun writeLongPressMask(sequence: Byte, left: Int, right: Int): ByteArray {
+        require(left in 0..255 && right in 0..255)
+        return request(
+            Opcode.SET_CONFIG,
+            sequence,
+            tlv(0, byteArrayOf(ConfigIds.LONG_GESTURES.toByte(), left.toByte(), right.toByte())),
+        )
+    }
+
+    /** Gesture record: five triples of (type, left, right) in the record body. */
+    fun parseGestures(body: ByteArray): List<GestureBinding> {
+        if ((body[0].toInt() and 0xFF) != ConfigIds.GESTURES) return emptyList()
+        val triples = body.size - 1
+        if (triples < 3 || triples % 3 != 0) return emptyList()
+        return (0 until triples / 3).mapNotNull { index ->
+            val offset = 1 + index * 3
+            val type = GestureType.fromWire(body[offset].toInt() and 0xFF) ?: return@mapNotNull null
+            GestureBinding(
+                type = type,
+                left = body[offset + 1].toInt() and 0xFF,
+                right = body[offset + 2].toInt() and 0xFF,
+            )
+        }
+    }
+
+    fun parseLongPressMask(body: ByteArray): Pair<Int, Int>? {
+        if ((body[0].toInt() and 0xFF) != ConfigIds.LONG_GESTURES || body.size < 3) return null
+        return (body[1].toInt() and 0xFF) to (body[2].toInt() and 0xFF)
+    }
+
+    /** Reads the ten gains out of a curve record; the bands are always the last 30 bytes. */
+    fun parseEqCurve(body: ByteArray): List<Int>? {
+        if (body.size < 1 + Eq.BANDS * 3) return null
+        if ((body[0].toInt() and 0xFF) != ConfigIds.EQ_CURVE) return null
+        val curve = body.copyOfRange(body.size - Eq.BANDS * 3, body.size)
+        return List(Eq.BANDS) { index ->
+            val gain = curve[index * 3 + 2].toInt() and 0xFF
+            Eq.decodeGain(gain)
+        }
+    }
     fun setAudioMode(sequence: Byte, value: Int) =
         writeConfig(sequence, ConfigIds.AUDIO_MODE_WRITE, value)
+    /**
+     * Head tracking uses the same inverted flag convention as the wear-detection command
+     * (`02 06`: 1 means off), so "enabled" is written as 0 and read back as 0.
+     */
     fun setHeadTracking(sequence: Byte, enabled: Boolean) =
-        writeConfig(sequence, ConfigIds.HEAD_TRACKING, if (enabled) 1 else 0)
+        writeConfig(sequence, ConfigIds.HEAD_TRACKING, if (enabled) 0 else 1)
     fun setFindBuds(sequence: Byte, start: Boolean) =
         writeConfig(sequence, ConfigIds.FIND_BUDS, if (start) 1 else 0, 0x03)
 
@@ -106,10 +188,22 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
         else if (record.cat != 0) listOf(ProtocolEvent.RawRecord(record.cat, record.body.toHex()))
         else {
             val id = record.body.firstOrNull()?.let { it.toInt() and 255 }
-            if (id == null) emptyList()
-            else ConfigDictionary.entries[id]?.decode(record.body.drop(1).map { it.toInt() and 255 })
-                ?.takeIf { it.isNotEmpty() }
-                ?: listOf(ProtocolEvent.RawConfig(id, record.body.toHex()))
+            when {
+                id == null -> emptyList()
+                id == ConfigIds.EQ_CURVE -> parseEqCurve(record.body)
+                    ?.let { listOf(ProtocolEvent.EqCurveChanged(it)) }
+                    ?: listOf(ProtocolEvent.RawConfig(id, record.body.toHex()))
+                id == ConfigIds.GESTURES -> parseGestures(record.body)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { listOf(ProtocolEvent.GesturesChanged(it)) }
+                    ?: listOf(ProtocolEvent.RawConfig(id, record.body.toHex()))
+                id == ConfigIds.LONG_GESTURES -> parseLongPressMask(record.body)
+                    ?.let { listOf(ProtocolEvent.LongPressMaskChanged(it.first, it.second)) }
+                    ?: listOf(ProtocolEvent.RawConfig(id, record.body.toHex()))
+                else -> ConfigDictionary.entries[id]?.decode(record.body.drop(1).map { it.toInt() and 255 })
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf(ProtocolEvent.RawConfig(id, record.body.toHex()))
+            }
         }
     }
     fun parseBattery(raw: Byte): BatteryStatus? {
@@ -152,6 +246,10 @@ sealed interface ProtocolEvent {
     data class SceneChanged(val scene: Scene?) : ProtocolEvent
     data class AdaptiveSound(val enabled: Boolean) : ProtocolEvent
     data class SoundModeChanged(val mode: SoundMode) : ProtocolEvent
+    data class SoundPresetChanged(val preset: SoundPreset?) : ProtocolEvent
+    data class EqCurveChanged(val gains: List<Int>) : ProtocolEvent
+    data class GesturesChanged(val bindings: List<GestureBinding>) : ProtocolEvent
+    data class LongPressMaskChanged(val left: Int, val right: Int) : ProtocolEvent
     data class AudioModeChanged(val value: Int) : ProtocolEvent
     data class HeadTrackingChanged(val enabled: Boolean) : ProtocolEvent
     data class RawConfig(val id: Int, val hex: String) : ProtocolEvent

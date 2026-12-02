@@ -56,6 +56,16 @@ class ConfigBoundaryTest {
         )
     }
 
+    @Test fun `head tracking flag is inverted on the wire`() {
+        // Owner-observed: 0 means tracking on, 1 means off (same convention as `02 06`).
+        assertEquals("03006800", codec.setHeadTracking(0, true).let { BudsFrame.decode(it).payload.toHex() })
+        assertEquals("03006801", codec.setHeadTracking(0, false).let { BudsFrame.decode(it).payload.toHex() })
+        val on = codec.parseConfigPayload("03006800".hexToBytes()).filterIsInstance<ProtocolEvent.HeadTrackingChanged>()
+        val off = codec.parseConfigPayload("03006801".hexToBytes()).filterIsInstance<ProtocolEvent.HeadTrackingChanged>()
+        assertEquals(listOf(true), on.map { it.enabled })
+        assertEquals(listOf(false), off.map { it.enabled })
+    }
+
     @Test fun `confirmation reply has one byte while request has two`() {
         // Both directions use opcode 51, but their payloads differ (raw app-handshake capture).
         assertArrayEquals("fedcba04510003000101ef".hexToBytes(), codec.authConfirmAck(1))

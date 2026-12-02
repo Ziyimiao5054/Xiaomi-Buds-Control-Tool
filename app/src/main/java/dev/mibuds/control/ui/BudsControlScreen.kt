@@ -34,6 +34,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +90,17 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import kotlinx.coroutines.CancellationException
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import dev.mibuds.control.data.Ear
+import android.net.Uri
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -98,6 +115,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -135,7 +153,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import dev.mibuds.control.R
 import dev.mibuds.control.ui.theme.readableOn
+import androidx.compose.material3.Slider
+import androidx.compose.ui.draw.rotate
+import dev.mibuds.control.data.Eq
+import dev.mibuds.control.data.SoundPreset
+import dev.mibuds.control.data.GestureAction
+import dev.mibuds.control.data.GestureBinding
+import dev.mibuds.control.data.GestureType
+import dev.mibuds.control.data.LongPressMask
 import dev.mibuds.control.data.AncLevels
+import dev.mibuds.control.protocol.ConfigIds
 import dev.mibuds.control.data.AncMode
 import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.BatteryStatus
@@ -163,10 +190,18 @@ fun BudsControlScreen(
     actions: BudsActions,
     onOpenBluetoothSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    appVersion: String = "",
     dynamicColorEnabled: Boolean = true,
     onDynamicColorChange: (Boolean) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var gesturesOpen by rememberSaveable { mutableStateOf(false) }
+    val gestureProgress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(gesturesOpen) {
+        if (gesturesOpen) gestureProgress.animateTo(1f, slideSpec)
+    }
     val titles = listOf("耳机控制", "音效", "设置")
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -179,8 +214,9 @@ fun BudsControlScreen(
         actions.clearMessages()
     }
 
+    Box(modifier.fillMaxSize()) {
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -221,6 +257,8 @@ fun BudsControlScreen(
                     else -> SettingsPage(
                         state = state,
                         actions = actions,
+                        appVersion = appVersion,
+                        onOpenGestures = { gesturesOpen = true },
                         dynamicColorEnabled = dynamicColorEnabled,
                         onDynamicColorChange = onDynamicColorChange,
                         modifier = pageModifier,
@@ -232,6 +270,37 @@ fun BudsControlScreen(
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+
+        // 触控设置是独立界面：进入/退出走同一套位移动画，返回手势支持预见性返回。
+        if (gesturesOpen || gestureProgress.value > 0f) {
+            PredictiveBackHandler(enabled = gesturesOpen) { events ->
+                try {
+                    events.collect { back -> gestureProgress.snapTo(1f - back.progress) }
+                    gesturesOpen = false
+                    gestureProgress.animateTo(0f, slideSpec)
+                } catch (cancelled: CancellationException) {
+                    gestureProgress.animateTo(1f, slideSpec)
+                    throw cancelled
+                }
+            }
+            GestureSettingsScreen(
+                state = state,
+                actions = actions,
+                onBack = {
+                    scope.launch {
+                        gesturesOpen = false
+                        gestureProgress.animateTo(0f, slideSpec)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = size.width * (1f - gestureProgress.value) * 0.18f
+                        alpha = 0.55f + 0.45f * gestureProgress.value
+                    },
             )
         }
     }
@@ -487,6 +556,44 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
                                 AncMode.OFF -> Spacer(Modifier.height(0.dp))
                             }
                 }
+
+                // 智能降噪：只在降噪模式下有意义，所以跟着档位区一起展开/收起。
+                AnimatedVisibility(
+                    visible = state.ancMode == AncMode.NOISE_CANCELLING,
+                    enter = fadeIn(fadeSpec) + expandVertically(sizeSpec, expandFrom = Alignment.Top),
+                    exit = fadeOut(fadeSpec) + shrinkVertically(sizeSpec, shrinkTowards = Alignment.Bottom),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("智能降噪", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (state.smartAnc) {
+                                    "已开启：手动档位由耳机接管"
+                                } else {
+                                    "按环境自动调整，开启后档位锁定"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.smartAnc,
+                            onCheckedChange = { actions.setSmartAnc(it) },
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (state.smartAnc) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
 
@@ -541,37 +648,12 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
                 )
             }
         }
-
-        // 智能降噪：只在降噪模式下有意义（关闭/通透时耳机不响应这个开关）。
-        if (state.ancMode == AncMode.NOISE_CANCELLING) {
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 1),
-                onClick = { actions.setSmartAnc(!state.smartAnc) },
-                supportingContent = {
-                    Text(
-                        if (state.smartAnc) "已开启：手动档位由耳机接管" else "按环境自动调整，开启后档位锁定",
-                    )
-                },
-                trailingContent = {
-                    Switch(
-                        checked = state.smartAnc,
-                        onCheckedChange = null,
-                        thumbContent = {
-                            Icon(
-                                imageVector = if (state.smartAnc) Icons.Filled.Check else Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
-                        },
-                    )
-                },
-                content = { Text("智能降噪") },
-            )
-        }
     }
 }
 @Composable
 private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifier) {
+    val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
+    val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     Column(
         modifier
             .verticalScroll(rememberScrollState())
@@ -680,27 +762,383 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
                 },
                 content = { Text("头部追踪") },
             )
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(3, 4),
-                onClick = {},
-                supportingContent = { Text("耳机上报的均衡曲线") },
-                trailingContent = {
-                    Text(
-                        if (state.eqCurveHex != null) "已读取" else "未读取",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Box {
+                var presetMenuOpen by remember { mutableStateOf(false) }
+                SegmentedListItem(
+                    shapes = ListItemDefaults.segmentedShapes(3, 4),
+                    onClick = { presetMenuOpen = true },
+                    supportingContent = { Text("选择预设，或切到自定义手调十段均衡") },
+                    trailingContent = {
+                        Text(
+                            state.soundPreset?.label ?: "未读取",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    content = { Text("音效模式") },
+                )
+                // Same popup shape/anchor as the spatial-audio menu above.
+                Box(Modifier.align(Alignment.BottomEnd).padding(top = 56.dp)) {
+                    DropdownMenu(
+                        expanded = presetMenuOpen,
+                        onDismissRequest = { presetMenuOpen = false },
+                        shape = MaterialTheme.shapes.large,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        SoundPreset.entries.forEach { preset ->
+                            val selected = state.soundPreset == preset
+                            DropdownMenuItem(
+                                text = { Text(preset.label) },
+                                onClick = {
+                                    presetMenuOpen = false
+                                    actions.setSoundPreset(preset)
+                                },
+                                trailingIcon = {
+                                    if (selected) {
+                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                    }
+                                },
+                                colors = MenuDefaults.itemColors(
+                                    trailingIconColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 自定义曲线：只在预设切到「自定义」时展开，动画与档位区同一套 spec。
+        AnimatedVisibility(
+            visible = state.soundPreset == SoundPreset.CUSTOM,
+            enter = fadeIn(fadeSpec) + expandVertically(sizeSpec, expandFrom = Alignment.Top),
+            exit = fadeOut(fadeSpec) + shrinkVertically(sizeSpec, shrinkTowards = Alignment.Bottom),
+        ) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                EqCurveCard(state = state, actions = actions)
+            }
+        }
+
+    }
+}
+
+
+/**
+ * Separate screen for touch gestures: every gesture kind is configured per earbud, and the
+ * long-press noise cycle is edited for the selected side. Reached from Settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GestureSettingsScreen(
+    state: BudsUiState,
+    actions: BudsActions,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val gestures = state.gestures
+    var side by rememberSaveable { mutableStateOf(Ear.LEFT) }
+
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            TopAppBar(
+                title = { Text("触控") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
                 },
-                content = { Text("均衡器曲线") },
+            )
+        },
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+        ),
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        ) {
+            if (gestures == null) {
+                Text(
+                    "耳机尚未返回手势设置。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+                return@Column
+            }
+
+            GestureType.entries.forEach { type ->
+                Text(
+                    text = type.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    Ear.entries.forEachIndexed { index, ear ->
+                        val binding = gestures[type]
+                        val current = if (ear == Ear.LEFT) binding?.leftAction else binding?.rightAction
+                        Box {
+                            var menuOpen by remember { mutableStateOf(false) }
+                            SegmentedListItem(
+                                shapes = ListItemDefaults.segmentedShapes(index, Ear.entries.size),
+                                onClick = { menuOpen = true },
+                                trailingContent = {
+                                    Text(
+                                        current?.label ?: "未读取",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                content = { Text(ear.label) },
+                            )
+                            Box(Modifier.align(Alignment.BottomEnd).padding(top = 56.dp)) {
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false },
+                                    shape = MaterialTheme.shapes.large,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    GestureType.actionsFor(type).forEach { action ->
+                                        DropdownMenuItem(
+                                            text = { Text(action.label) },
+                                            onClick = {
+                                                menuOpen = false
+                                                actions.setGesture(type, ear, action)
+                                            },
+                                            trailingIcon = {
+                                                if (current == action) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null)
+                                                }
+                                            },
+                                            colors = MenuDefaults.itemColors(
+                                                trailingIconColor = MaterialTheme.colorScheme.primary,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val holdAction = gestures[GestureType.HOLD]
+            val showCycle = holdAction != null && (
+                holdAction.left == GestureAction.NOISE_CONTROL.wire ||
+                    holdAction.right == GestureAction.NOISE_CONTROL.wire
+                )
+            val mask = state.longPressMask
+            if (showCycle && mask != null) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "长按切换范围",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                )
+                SingleChoiceSegmentedRow(side, onSelect = { side = it })
+                Spacer(Modifier.height(8.dp))
+                val currentMask = if (side == Ear.LEFT) mask.first else mask.second
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    listOf(
+                        Triple("关闭", LongPressMask.OFF, LongPressMask.hasOff(currentMask)),
+                        Triple("降噪", LongPressMask.ANC, LongPressMask.hasAnc(currentMask)),
+                        Triple("通透", LongPressMask.TRANSPARENCY, LongPressMask.hasTransparency(currentMask)),
+                    ).forEachIndexed { index, (label, bit, on) ->
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index, 3),
+                            onClick = { actions.toggleLongPressCycle(side, bit) },
+                            trailingContent = {
+                                Switch(
+                                    checked = on,
+                                    onCheckedChange = null,
+                                    thumbContent = {
+                                        Icon(
+                                            imageVector = if (on) Icons.Filled.Check else Icons.Filled.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(SwitchDefaults.IconSize),
+                                        )
+                                    },
+                                )
+                            },
+                            content = { Text(label) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Left / right selector used by the long-press cycle section. */
+@Composable
+private fun SingleChoiceSegmentedRow(selected: Ear, onSelect: (Ear) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        Ear.entries.forEachIndexed { index, ear ->
+            ToggleButton(
+                checked = ear == selected,
+                onCheckedChange = { if (it) onSelect(ear) },
+                shapes = groupItemShapes(index, Ear.entries.size),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(ear.label, maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * Ten-band equaliser. Material has no vertical slider, so each Material3 slider is rotated by
+ * −90°: the track turns vertical and its thumb becomes the thin horizontal grab the design calls
+ * for. Values are integer dB, snapped, and every drag resends the whole curve.
+ */
+@Composable
+private fun EqCurveCard(state: BudsUiState, actions: BudsActions) {
+    var drafts by remember(state.eqGains) { mutableStateOf(state.eqGains ?: Eq.flat()) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("自定义均衡器", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { actions.resetEq() }) { Text("重置") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Eq.FREQUENCIES.forEachIndexed { index, frequency ->
+                    val gain = drafts.getOrElse(index) { 0 }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (gain > 0) "+$gain" else "$gain",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        EqBandSlider(
+                            gain = gain,
+                            onGainChange = { value ->
+                                if (value != drafts.getOrElse(index) { 0 }) {
+                                    drafts = drafts.toMutableList().also { it[index] = value }
+                                }
+                            },
+                            onGainCommitted = { actions.setEqGain(index, drafts.getOrElse(index) { 0 }) },
+                        )
+                        Text(
+                            text = eqFreqLabel(frequency),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A single band: vertical track with the active part filled from the bottom and a thin horizontal
+ * grab, matching the design. Material has no vertical slider, and rotating a horizontal one would
+ * only rotate its drawing — pointer input would stay horizontal, which is why a rotated Slider
+ * could only ever move one step. This owns the pointer mapping instead.
+ */
+@Composable
+private fun EqBandSlider(
+    gain: Int,
+    onGainChange: (Int) -> Unit,
+    onGainCommitted: () -> Unit,
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceVariant
+    val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+    var heightPx by remember { mutableStateOf(1f) }
+
+    fun valueAt(y: Float): Int {
+        val fraction = (1f - (y / heightPx).coerceIn(0f, 1f))
+        val span = Eq.MAX_GAIN - Eq.MIN_GAIN
+        return Eq.coerce(Eq.MIN_GAIN + (fraction * span).roundToInt())
+    }
+
+    Box(
+        modifier = Modifier
+            .width(26.dp)
+            .height(132.dp)
+            .onSizeChanged { heightPx = it.height.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    onGainChange(valueAt(offset.y))
+                    onGainCommitted()
+                }
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { offset -> onGainChange(valueAt(offset.y)) },
+                    onDragEnd = { onGainCommitted() },
+                    onDragCancel = { onGainCommitted() },
+                ) { change, _ ->
+                    onGainChange(valueAt(change.position.y))
+                    change.consume()
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val trackWidth = 4.dp.toPx()
+            val thumbHeight = 6.dp.toPx()
+            val thumbWidth = size.width
+            val centerX = size.width / 2f
+            val span = (Eq.MAX_GAIN - Eq.MIN_GAIN).toFloat()
+            val fraction = ((gain - Eq.MIN_GAIN) / span).coerceIn(0f, 1f)
+            val thumbY = size.height * (1f - fraction)
+
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(centerX - trackWidth / 2f, 0f),
+                size = Size(trackWidth, size.height),
+                cornerRadius = CornerRadius(trackWidth / 2f),
+            )
+            drawRoundRect(
+                color = activeColor,
+                topLeft = Offset(centerX - trackWidth / 2f, thumbY),
+                size = Size(trackWidth, (size.height - thumbY).coerceAtLeast(0f)),
+                cornerRadius = CornerRadius(trackWidth / 2f),
+            )
+            drawRoundRect(
+                color = thumbColor,
+                topLeft = Offset(0f, thumbY - thumbHeight / 2f),
+                size = Size(thumbWidth, thumbHeight),
+                cornerRadius = CornerRadius(thumbHeight / 2f),
             )
         }
     }
 }
 
+private fun eqFreqLabel(hz: Int): String =
+    if (hz >= 1000) "${hz / 1000}K" else "$hz"
+
 @Composable
 private fun SettingsPage(
     state: BudsUiState,
     actions: BudsActions,
+    appVersion: String,
+    onOpenGestures: () -> Unit,
     dynamicColorEnabled: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     modifier: Modifier,
@@ -716,7 +1154,8 @@ private fun SettingsPage(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        // The switch is overlaid so it stays vertically centred next to two lines of supporting text.
+        // The switch is overlaid so it stays vertically centred; the text keeps a matching right
+        // inset so a wrapped line never runs underneath it.
         Box(Modifier.fillMaxWidth()) {
             SegmentedListItem(
                 shapes = ListItemDefaults.segmentedShapes(0, 1),
@@ -728,9 +1167,12 @@ private fun SettingsPage(
                         } else {
                             "已关闭：使用品牌 Primary95 配色"
                         },
+                        modifier = Modifier.padding(end = 64.dp),
                     )
                 },
-                content = { Text("跟随系统取色") },
+                content = {
+                    Text("跟随系统取色", modifier = Modifier.padding(end = 64.dp))
+                },
             )
             Switch(
                 checked = dynamicColorEnabled,
@@ -769,6 +1211,185 @@ private fun SettingsPage(
                 },
                 content = { Text("停止查找") },
             )
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "触控",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        SegmentedListItem(
+            shapes = ListItemDefaults.segmentedShapes(0, 1),
+            onClick = onOpenGestures,
+            supportingContent = { Text("分别设置左右耳的单击、双击、三击、长按与滑动") },
+            trailingContent = {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            content = { Text("手势") },
+        )
+
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "关于",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        var aboutOpen by remember { mutableStateOf(false) }
+        SegmentedListItem(
+            shapes = ListItemDefaults.segmentedShapes(0, 1),
+            onClick = { aboutOpen = true },
+            supportingContent = { Text("版本信息、许可与项目主页") },
+            trailingContent = {
+                Text(
+                    appVersion.ifBlank { "—" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            content = { Text("关于本应用") },
+        )
+        if (aboutOpen) {
+            AboutSheet(appVersion = appVersion, onDismiss = { aboutOpen = false })
+        }
+    }
+}
+
+/**
+ * About sheet: version, licence and the project home. Everything stays local — the app never
+ * uploads anything — so the sheet also states that in one line.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutSheet(appVersion: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val projectUrl = "https://github.com/Ziyimiao5054/Xiaomi-Buds-Control-Tool"
+    var licencesOpen by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("小米耳机控制", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "版本 " + appVersion.ifBlank { "未知" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Text(
+                "一款 MIT 开源的小米耳机控制软件。",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            OutlinedButton(
+                onClick = { licencesOpen = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("开源许可")
+            }
+
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(projectUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("打开项目主页")
+            }
+
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("关闭") }
+        }
+    }
+
+    if (licencesOpen) {
+        LicencesSheet(onDismiss = { licencesOpen = false })
+    }
+}
+
+private data class LicenceEntry(val name: String, val licence: String, val note: String)
+
+private val LICENCED_COMPONENTS = listOf(
+    LicenceEntry(
+        "AndroidX / Jetpack Compose",
+        "Apache License 2.0",
+        "material3、ui、foundation、activity、lifecycle、core",
+    ),
+    LicenceEntry("Kotlin / kotlinx.coroutines", "Apache License 2.0", "JetBrains s.r.o."),
+    LicenceEntry(
+        "Material Symbols",
+        "Apache License 2.0",
+        "界面图标（noise_aware、hearing、travel、subway、graphic_eq 等）",
+    ),
+)
+
+/** Licence list: every shipped component plus the project's own MIT grant. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LicencesSheet(onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("开源许可", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "本应用包含以下第三方组件，按各自许可证使用。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            LICENCED_COMPONENTS.forEach { entry ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(entry.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        entry.licence,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        entry.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                "协议实现来自实机抓包与逆向分析，为独立实现；未包含任何第三方实现的源码。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("关闭") }
         }
     }
 }

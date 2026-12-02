@@ -178,6 +178,9 @@ data class BudsUiState(
     val adaptiveSound: Boolean = false,
     val soundMode: SoundMode? = null,
     val eqCurveHex: String? = null,
+    val soundPreset: SoundPreset? = null,
+    /** Ten gains in dB, ordered like [Eq.FREQUENCIES]; null until the curve has been read. */
+    val eqGains: List<Int>? = null,
 
     // Spatial audio and head tracking (write 0x1D / read 0x1E, toggle 0x68)
     val audioMode: AudioMode? = null,
@@ -187,9 +190,15 @@ data class BudsUiState(
     // Touch — read back but not yet decoded (report §10)
     val gestureConfigHex: String? = null,
     val longGestureConfigHex: String? = null,
+    /** Decoded gesture bindings, keyed by kind; null until the earbuds answered. */
+    val gestures: Map<GestureType, GestureBinding>? = null,
+    /** Long-press noise cycle per earbud: left to right. */
+    val longPressMask: Pair<Int, Int>? = null,
 
     /** Unknown configuration ids read on this firmware, id → hex. */
     val extraConfigs: Map<Int, String> = emptyMap(),
+
+
 
     val lastError: String? = null,
     val lastEvent: String? = null,
@@ -206,6 +215,7 @@ data class BudsUiState(
     val headTrackingAvailable: Boolean
         get() = audioMode == AudioMode.XIAOMI
 
+
     val ambientControlsLocked: Boolean
         get() = smartAnc || (scene != null && scene != Scene.OFF)
 
@@ -219,7 +229,7 @@ data class BudsUiState(
     companion object {
         /** Configuration ids read right after the handshake (report §9). */
         val CONFIG_IDS = listOf(
-            0x02, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37,
+            0x02, 0x07, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37,
             0x47, 0x5D, 0x66, 0x67, 0x68,
         )
     }
@@ -227,8 +237,115 @@ data class BudsUiState(
 
 enum class ConnectionPhase { Idle, Handshaking, Ready, Failed }
 
-/** Audio (spatial) mode: `0x1D` writes it, `0x1E` reads the same state back. */
-enum class AudioMode(val wire: Int, val label: String) {
+/** Sound preset (`0x07`). Values come straight from the EQ capture; gaps are unused/unknown. */
+enum class SoundPreset(val wire: Int, val label: String) {
+    BALANCED(0x00, "均衡听感"),
+    VOICE(0x01, "人声增强"),
+    BASS(0x05, "低音增强"),
+    TREBLE(0x06, "高音增强"),
+    CUSTOM(0x0A, "自定义"),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): SoundPreset? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Ten-band equaliser: fixed centre frequencies, integer dB with sign-magnitude encoding. */
+object Eq {
+    val FREQUENCIES = listOf(62, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 12_000, 16_000)
+
+    const val MIN_GAIN = -6
+    const val MAX_GAIN = 6
+    const val BANDS = 10
+
+    fun flat(): List<Int> = List(BANDS) { 0 }
+
+    fun coerce(gain: Int): Int = gain.coerceIn(MIN_GAIN, MAX_GAIN)
+
+    /** `0x80 | n` means −n dB; plain `n` means +n dB. */
+    fun encodeGain(gain: Int): Int {
+        val value = coerce(gain)
+        return if (value < 0) 0x80 or (-value and 0x7F) else value and 0x7F
+    }
+
+    fun decodeGain(raw: Int): Int =
+        if (raw and 0x80 != 0) -(raw and 0x7F) else raw and 0x7F
+}
+
+/** Which earbud a setting applies to. */
+enum class Ear(val label: String) { LEFT("左耳"), RIGHT("右耳") }
+
+/** Touch gesture kinds, in the order the firmware stores them. */
+enum class GestureType(val wire: Int, val label: String) {
+    SINGLE(0x04, "单击"),
+    DOUBLE(0x01, "双击"),
+    TRIPLE(0x02, "三击"),
+    HOLD(0x03, "长按"),
+    SLIDE(0x05, "滑动"),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): GestureType? = entries.firstOrNull { it.wire == value }
+
+        /** Actions the firmware accepts for this gesture. */
+        fun actionsFor(type: GestureType): List<GestureAction> = when (type) {
+            SINGLE, DOUBLE, TRIPLE -> MEDIA_ACTIONS
+            HOLD -> listOf(GestureAction.NOISE_CONTROL, GestureAction.VOICE_ASSISTANT, GestureAction.NONE)
+            SLIDE -> listOf(GestureAction.VOLUME_ROCKER, GestureAction.NONE)
+        }
+    }
+}
+
+/** What a gesture does. Values are per-firmware and differ per gesture kind. */
+enum class GestureAction(val wire: Int, val label: String) {
+    PLAY_PAUSE(0x01, "播放/暂停"),
+    PREVIOUS(0x02, "上一首"),
+    NEXT(0x03, "下一首"),
+    VOLUME_UP(0x04, "音量 +"),
+    VOLUME_DOWN(0x05, "音量 −"),
+    NONE(0x08, "无"),
+    NOISE_CONTROL(0x06, "噪声控制"),
+    VOICE_ASSISTANT(0x00, "语音助手"),
+    VOLUME_ROCKER(0x0B, "音量加减"),
+    ;
+
+    companion object {
+        fun fromWire(value: Int): GestureAction? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+private val MEDIA_ACTIONS = listOf(
+    GestureAction.PLAY_PAUSE,
+    GestureAction.PREVIOUS,
+    GestureAction.NEXT,
+    GestureAction.VOLUME_UP,
+    GestureAction.VOLUME_DOWN,
+    GestureAction.NONE,
+)
+
+/** One gesture as stored on the earbuds: raw action codes for the left and right earbud. */
+data class GestureBinding(val type: GestureType, val left: Int, val right: Int) {
+    val leftAction: GestureAction? get() = GestureAction.fromWire(left)
+    val rightAction: GestureAction? get() = GestureAction.fromWire(right)
+    val isSymmetric: Boolean get() = left == right
+}
+
+/** Long-press noise cycle mask: bit0 关闭, bit1 降噪, bit2 通透. */
+object LongPressMask {
+    const val OFF = 0x01
+    const val ANC = 0x02
+    const val TRANSPARENCY = 0x04
+    const val ALL = OFF or ANC or TRANSPARENCY
+
+    fun hasOff(mask: Int) = mask and OFF != 0
+    fun hasAnc(mask: Int) = mask and ANC != 0
+    fun hasTransparency(mask: Int) = mask and TRANSPARENCY != 0
+
+    fun toggle(mask: Int, bit: Int): Int = mask xor bit
+}
+
+/** Audio (spatial) mode: `0x1D` writes it, `0x1E` reads the same state back. */enum class AudioMode(val wire: Int, val label: String) {
     /** Seen once in captures, but the companion app offers only the two modes below. */
     IMMERSIVE_OFF(0x02, "沉浸音关"),
     DOLBY(0x03, "杜比空间音频"),

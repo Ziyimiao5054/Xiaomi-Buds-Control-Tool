@@ -37,6 +37,11 @@ class MainActivity : ComponentActivity() {
                 // Creating the repository starts the system-link watcher: the app never connects
                 // the earbuds itself, it only takes over the control channel once Android has
                 // connected them.
+                val appVersion = remember {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    }.getOrNull().orEmpty()
+                }
                 val repository = remember { BudsRepository.get(context) }
                 val state by repository.state.collectAsStateWithLifecycle()
 
@@ -59,6 +64,12 @@ class MainActivity : ComponentActivity() {
                         setScene = repository::setScene,
                         setAdaptiveSound = repository::setAdaptiveSound,
                         setSoundMode = repository::setSoundMode,
+                        setSoundPreset = repository::setSoundPreset,
+                        setEqGain = repository::setEqGain,
+                        setEqGains = repository::setEqGains,
+                        resetEq = repository::resetEq,
+                        setGesture = repository::setGesture,
+                        toggleLongPressCycle = repository::toggleLongPressCycle,
                         setAudioMode = repository::setAudioMode,
                         setHeadTracking = repository::setHeadTracking,
                         setFindBuds = repository::setFindBuds,
@@ -71,6 +82,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     actions = actions,
                     onOpenBluetoothSettings = { openBluetoothSettings(context) },
+                    appVersion = appVersion,
                     dynamicColorEnabled = dynamicColor,
                     onDynamicColorChange = themePreferences::setDynamicColor,
                 )
