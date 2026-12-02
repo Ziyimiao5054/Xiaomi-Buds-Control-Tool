@@ -3,7 +3,7 @@ package dev.mibuds.control.data
 /**
  * State and value models for **REDMI Buds 8 Pro**.
  *
- * Value ranges come from the RE report (`reports/redmi-buds-8-pro-RE-report.md`):
+ * Value ranges come from the on-device reverse-engineering session:
  * the frame / auth / TLV structure is identical to Redmi Buds 5 Pro, but every parameter
  * dictionary differs, so nothing here is copied from the 5 Pro enums.
  */

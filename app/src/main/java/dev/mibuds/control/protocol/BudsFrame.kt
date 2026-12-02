@@ -3,8 +3,8 @@ package dev.mibuds.control.protocol
 /**
  * Frame layer for the earbud serial channel.
  *
- * Derived only from byte captures (`tools/btlog/captures/**/btsnoop_hci.log`) and the
- * observation notes in `reports/redmi-buds-8-pro-RE-report.md`: a frame is
+ * Derived only from byte captures of the serial channel and the behaviour observed on the
+ * device: a frame is
  * `FE DC BA | type | opcode | len(BE16) | [reserved] | seq | payload | EF`, where `len` counts
  * the payload plus one byte for request-shaped frames and plus two for replies.
  *

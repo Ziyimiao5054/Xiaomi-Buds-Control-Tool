@@ -15,9 +15,8 @@ import org.junit.Test
 /**
  * Codec tests for REDMI Buds 8 Pro.
  *
- * Every expected byte string is written the way the RE report writes it
- * (`reports/redmi-buds-8-pro-RE-report.md` §8), so a mismatch points at a real dictionary error
- * rather than at a test convention.
+ * Every expected byte string was captured on device, so a mismatch points at a real dictionary
+ * error rather than at a test convention.
  */
 class Buds8ProCodecTest {
 

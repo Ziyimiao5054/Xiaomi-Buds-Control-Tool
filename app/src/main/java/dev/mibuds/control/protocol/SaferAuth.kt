@@ -6,7 +6,7 @@ import java.security.SecureRandom
  * SAFER+ (128-bit key, 8 rounds) challenge/response used by the serial channel.
  *
  * Implemented from the published SAFER+ algorithm description and checked against captured
- * challenge/response pairs from the device (`tools/btlog/captures`). The firmware does not use a
+ * challenge/response pairs captured from the device. The firmware does not use a
  * shared secret: the challenge itself seeds the key schedule, so the transform is public.
  *
  * Internally everything is held as `Int` in `0..255` and masked explicitly; that keeps the

@@ -35,7 +35,7 @@ import org.junit.Test
 
     @Test
     fun `matches hardware vectors from the redmi buds 8 pro capture`() {
-        // reports/redmi-buds-8-pro-RE-report.md §5 — both directions of a real handshake.
+        // Both directions of a real handshake captured from the device.
         val vectors = listOf(
             "7351ff4aec29cdbaabf2fbe3467cc254" to "3b35cd9b76e7d6fb99a383dbf7917282",
             "fd2f4df189b784a04c0e74d62d6bc06a" to "bbb2fc32968de2d1c28df642f2d2bff2",

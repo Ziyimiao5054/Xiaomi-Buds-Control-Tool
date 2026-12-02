@@ -827,7 +827,7 @@ private fun SettingsPage(
 
         Spacer(Modifier.height(24.dp))
         Text(
-            text = "协议依据 REDMI Buds 8 Pro 实机抓包（reports/redmi-buds-8-pro-RE-report.md），" +
+            text = "协议依据 REDMI Buds 8 Pro 实机抓包逆向实现，" +
                 "协议后端为独立实现，项目原创代码使用 MIT 许可证；第三方组件保留各自许可证。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -38,5 +38,4 @@ $env:JAVA_HOME='D:\小米耳机\toolchain\jdk21'
 ## 许可
 
 原创代码使用 [MIT](LICENSE)，第三方依赖按各自许可证使用，见 [NOTICE](NOTICE)。
-后端替换来源与验证见 [clean room 验收](docs/90-clean-room验收.md)。
 本机工具链和调研资料不随项目分发；业主提供 logo 的授权尚待补充。
