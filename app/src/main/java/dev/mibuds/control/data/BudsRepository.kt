@@ -102,9 +102,11 @@ class BudsRepository private constructor(context: Context) {
             link = null
             session.onDisconnected(cause?.message?.takeIf { it.isNotBlank() } ?: "耳机已关闭控制通道")
             retryJob?.cancel()
-            if (attempt < 3 && attachedAddress == device.address) {
+            // Re-handshaking costs a full query burst, so back off further on every attempt: the
+            // earbuds drop an idle control channel, and hammering them hides UI actions.
+            if (attempt < REOPEN_DELAYS_MS.size && attachedAddress == device.address) {
                 retryJob = scope.launch {
-                    delay(1_500L * (attempt + 1))
+                    delay(REOPEN_DELAYS_MS[attempt])
                     synchronized(connectionLock) {
                         if (generation == failedGeneration &&
                             device.address in watcher.attachedAddresses && attachedAddress == device.address
@@ -165,17 +167,21 @@ class BudsRepository private constructor(context: Context) {
 
     fun setSoundMode(mode: SoundMode) = session.setSoundMode(mode)
 
+    fun setAudioMode(mode: AudioMode) = session.setAudioMode(mode)
+
+    fun setHeadTracking(enabled: Boolean) = session.setHeadTracking(enabled)
+
+    fun setFindBuds(start: Boolean) = session.setFindBuds(start)
+
     fun clearTransientMessages() = session.clearTransientMessages()
-
-    /** Experimental writes from report §10 — never sent automatically. */
-    fun sendSessionToken(token: ByteArray) = session.sendSessionToken(token)
-
-    fun sendCompatFlag() = session.sendCompatFlag()
 
     /** Debug hook: feed a synthetic frame (screenshot/preview or replay path). */
     fun injectMessage(message: BudsMessage) = session.handle(message)
 
     companion object {
+        /** Backoff per reopen attempt; the earbuds close an idle control channel by themselves. */
+        private val REOPEN_DELAYS_MS = longArrayOf(2_000, 6_000, 20_000)
+
         @Volatile
         private var instance: BudsRepository? = null
 

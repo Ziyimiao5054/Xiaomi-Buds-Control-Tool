@@ -1,6 +1,7 @@
 package dev.mibuds.control.ui
 
 import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.Scene
 import dev.mibuds.control.data.SoundMode
 import dev.mibuds.control.data.TransparencyLevel
@@ -21,8 +22,9 @@ class BudsActions(
     val setScene: (Scene) -> Unit = {},
     val setAdaptiveSound: (Boolean) -> Unit = {},
     val setSoundMode: (SoundMode) -> Unit = {},
+    val setAudioMode: (AudioMode) -> Unit = {},
+    val setHeadTracking: (Boolean) -> Unit = {},
+    val setFindBuds: (Boolean) -> Unit = {},
     val refreshConfigs: () -> Unit = {},
     val clearMessages: () -> Unit = {},
-    val sendSessionToken: (ByteArray) -> Unit = {},
-    val sendCompatFlag: () -> Unit = {},
 )

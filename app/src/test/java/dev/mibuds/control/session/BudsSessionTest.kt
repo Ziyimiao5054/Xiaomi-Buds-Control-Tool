@@ -54,10 +54,13 @@ class BudsSessionTest {
         val frames = emitted().drop(before)
         assertEquals(Opcode.AUTH_CONFIRM, frames[0].opcode)
         assertEquals(MessageType.RESPONSE, frames[0].type)
-        assertEquals(Opcode.GET_DEVICE_INFO, frames[1].opcode)
-        assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[2].opcode)
+        // The stock app stamps the earbud clock once per connection, before the queries.
+        assertEquals(Opcode.SET_CONFIG, frames[1].opcode)
+        assertEquals(0x28, frames[1].payload[2].toInt() and 0xFF)
+        assertEquals(Opcode.GET_DEVICE_INFO, frames[2].opcode)
+        assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[3].opcode)
 
-        val configs = frames.drop(3)
+        val configs = frames.drop(4)
         assertEquals(13, configs.size)
         assertTrue(configs.all { it.opcode == Opcode.GET_CONFIG })
         assertEquals(
@@ -272,7 +275,70 @@ class BudsSessionTest {
     }
 
     @Test
-    fun `reconnect resets device state`() {
+    fun `audio mode retries when the read-back disagrees`() {
+        connect()
+        session.setAudioMode(dev.mibuds.control.data.AudioMode.DOLBY)
+        assertEquals(dev.mibuds.control.data.AudioMode.DOLBY, session.state.value.audioMode)
+
+        // Firmware answers the read-back with the old value: ask again with the same write.
+        val before = emitted().size
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x40, "03001e0b".hexToBytes()))
+        val retry = emitted().drop(before)
+        assertEquals(2, retry.size)
+        assertEquals(Opcode.SET_CONFIG, retry[0].opcode)
+        assertEquals("03001d03", retry[0].payload.toHex())
+
+        // Second read-back confirms, so nothing else is sent.
+        val settled = emitted().size
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x42, "03001e03".hexToBytes()))
+        assertEquals(settled, emitted().size)
+        assertEquals(dev.mibuds.control.data.AudioMode.DOLBY, session.state.value.audioMode)
+        assertNull(session.state.value.lastError)
+    }
+
+    @Test
+    fun `audio mode surfaces an error when retries run out`() {
+        connect()
+        session.setAudioMode(dev.mibuds.control.data.AudioMode.XIAOMI)
+        repeat(3) { index ->
+            session.handle(
+                BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, (0x50 + index).toByte(), "03001e03".hexToBytes()),
+            )
+        }
+        val state = session.state.value
+        assertEquals(dev.mibuds.control.data.AudioMode.DOLBY, state.audioMode)
+        assertNotNull(state.lastError)
+    }
+
+    @Test
+    fun `head tracking is refused unless xiaomi spatial audio is active`() {
+        connect()
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x30, "03001e03".hexToBytes()))
+        assertEquals(dev.mibuds.control.data.AudioMode.DOLBY, session.state.value.audioMode)
+
+        val before = emitted().size
+        session.setHeadTracking(true)
+        assertEquals(before, emitted().size)
+        assertNotNull(session.state.value.lastError)
+        assertEquals(false, session.state.value.headTracking == true)
+    }
+
+    @Test
+    fun `leaving xiaomi spatial audio turns head tracking off`() {
+        connect()
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x30, "03001e0b".hexToBytes()))
+        session.setHeadTracking(true)
+        assertEquals(true, session.state.value.headTracking)
+
+        val before = emitted().size
+        session.setAudioMode(dev.mibuds.control.data.AudioMode.DOLBY)
+        val frames = emitted().drop(before)
+        assertEquals(false, session.state.value.headTracking)
+        assertTrue(frames.any { it.opcode == Opcode.SET_CONFIG && it.payload.toHex() == "03006800" })
+    }
+
+    @Test
+    fun `reconnect keeps known state while handshaking`() {
         connect()
         session.handle(
             BudsMessage(
@@ -283,10 +349,11 @@ class BudsSessionTest {
         assertEquals(true, session.state.value.smartAnc)
 
         session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
-        val fresh = session.state.value
-        assertEquals(false, fresh.smartAnc)
-        assertEquals(AncMode.OFF, fresh.ancMode)
-        assertNull(fresh.productString)
-        assertTrue(fresh.batteries.isEmpty())
+        val reopened = session.state.value
+        // A short channel drop must not blank the screen: values survive until fresh read-backs
+        // replace them, so user actions are not swallowed by a re-handshake.
+        assertEquals(ConnectionPhase.Handshaking, reopened.connection)
+        assertEquals(true, reopened.smartAnc)
+        assertEquals("REDMI Buds 8 Pro", reopened.deviceName)
     }
 }

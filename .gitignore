@@ -26,3 +26,9 @@ docs/frontend-assets/original-app-screen.webp
 
 # 内部逆向报告，不随仓库分发
 reports/
+
+# 本地助手指令（用户私有），不进仓库
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+CLAUDE.local.md

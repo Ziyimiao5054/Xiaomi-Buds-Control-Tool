@@ -40,13 +40,16 @@ enum class TransparencyLevel(val wire: Int, val label: String) {
  */
 enum class Scene(val wire: Int, val label: String) {
     OFF(0, "关闭"),
-    TRANSIT(2, "公交地铁"),
+    AIRPLANE(1, "飞机"),
 
-    /** Observed on hardware; the label is still unknown (report §10). */
-    MODE_3(3, "场景 3"),
+    TRANSIT(2, "公交地铁"),
     ;
 
     companion object {
+        /**
+         * Wire value `03` was seen on hardware while scrolling the list, but the product only
+         * exposes three scenes (off / airplane / transit), so it is deliberately not mapped.
+         */
         fun fromWire(value: Int): Scene? = entries.firstOrNull { it.wire == value }
     }
 }
@@ -176,6 +179,11 @@ data class BudsUiState(
     val soundMode: SoundMode? = null,
     val eqCurveHex: String? = null,
 
+    // Spatial audio and head tracking (write 0x1D / read 0x1E, toggle 0x68)
+    val audioMode: AudioMode? = null,
+    val headTracking: Boolean? = null,
+    val findingBuds: Boolean = false,
+
     // Touch — read back but not yet decoded (report §10)
     val gestureConfigHex: String? = null,
     val longGestureConfigHex: String? = null,
@@ -194,8 +202,19 @@ data class BudsUiState(
     val ancLevelEditable: Boolean
         get() = connection == ConnectionPhase.Ready && ancMode == AncMode.NOISE_CANCELLING && !smartAnc
 
+    /** Head tracking only does anything under Xiaomi spatial audio (observed on hardware). */
+    val headTrackingAvailable: Boolean
+        get() = audioMode == AudioMode.XIAOMI
+
     val ambientControlsLocked: Boolean
         get() = smartAnc || (scene != null && scene != Scene.OFF)
+
+    /** Cycles 沉浸音关 → 杜比 → 小米空间音频 → 沉浸音关; unknown/absent starts at the first. */
+    fun nextAudioMode(): AudioMode {
+        val modes = AudioMode.entries
+        val index = modes.indexOf(audioMode)
+        return modes[(index + 1) % modes.size]
+    }
 
     companion object {
         /** Configuration ids read right after the handshake (report §9). */
@@ -207,3 +226,19 @@ data class BudsUiState(
 }
 
 enum class ConnectionPhase { Idle, Handshaking, Ready, Failed }
+
+/** Audio (spatial) mode: `0x1D` writes it, `0x1E` reads the same state back. */
+enum class AudioMode(val wire: Int, val label: String) {
+    /** Seen once in captures, but the companion app offers only the two modes below. */
+    IMMERSIVE_OFF(0x02, "沉浸音关"),
+    DOLBY(0x03, "杜比空间音频"),
+    XIAOMI(0x0B, "小米空间音频"),
+    ;
+
+    companion object {
+        /** What the product's own menu exposes. */
+        val selectable: List<AudioMode> = listOf(DOLBY, XIAOMI)
+
+        fun fromWire(value: Int): AudioMode? = entries.firstOrNull { it.wire == value }
+    }
+}

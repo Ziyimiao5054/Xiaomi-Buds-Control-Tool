@@ -49,14 +49,10 @@ class ConfigBoundaryTest {
         assertEquals(0, codec.getConfigs(0, emptyList()).size)
     }
 
-    @Test fun `invalid experimental token is refused`() {
-        assertThrows(IllegalArgumentException::class.java) { codec.setSessionToken(0, ByteArray(3)) }
-    }
-
-    @Test fun `token command matches complete captured frame`() {
+    @Test fun `clock command matches complete captured frame`() {
         assertArrayEquals(
             "fedcbac4f200081d0600286b0fd9f9ef".hexToBytes(),
-            codec.setSessionToken(0x1D, "6b0fd9f9".hexToBytes()),
+            codec.setDeviceTime(0x1D, 1_796_200_953L),
         )
     }
 

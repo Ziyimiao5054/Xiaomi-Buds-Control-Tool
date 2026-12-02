@@ -2,6 +2,7 @@ package dev.mibuds.control.session
 
 import dev.mibuds.control.data.AncLevels
 import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.BudsUiState
 import dev.mibuds.control.data.ConnectionPhase
 import dev.mibuds.control.data.Scene
@@ -37,6 +38,9 @@ class BudsSession(
     private var sink: ((ByteArray) -> Unit)? = null
     private var sequence: Byte = 0
     private var initialized = false
+    private var pendingAudioMode: AudioMode? = null
+    private var pendingHeadTracking: Boolean? = null
+    private var audioAttempts = 0
 
     fun attach(sink: (ByteArray) -> Unit) {
         this.sink = sink
@@ -49,11 +53,16 @@ class BudsSession(
     fun onConnected(name: String?, address: String?) {
         sequence = 0
         initialized = false
-        _state.value = BudsUiState(
-            connection = ConnectionPhase.Handshaking,
-            deviceName = name,
-            address = address,
-        )
+        // A reconnect must not wipe what the UI already knows: the values stay until fresh
+        // read-backs arrive, so a short channel drop does not make the screen jump around.
+        _state.update {
+            it.copy(
+                connection = ConnectionPhase.Handshaking,
+                deviceName = name ?: it.deviceName,
+                address = address ?: it.address,
+                lastError = null,
+            )
+        }
         val (frame, _) = codec.startAuthentication(nextSequence())
         send(frame)
     }
@@ -136,6 +145,9 @@ class BudsSession(
         send(codec.authConfirmAck(message.sequence))
         if (initialized) return
         initialized = true
+        // The stock app stamps the device clock right after the handshake; the value is Unix
+        // seconds, so sending the phone's clock keeps the earbuds' time in sync.
+        send(codec.setDeviceTime(nextSequence(), System.currentTimeMillis() / 1000))
         send(codec.getDeviceInfo(nextSequence()))
         send(codec.getRunInfo(nextSequence()))
         send(codec.getConfigs(nextSequence(), BudsUiState.CONFIG_IDS))
@@ -211,6 +223,36 @@ class BudsSession(
             is ProtocolEvent.AdaptiveSound -> _state.update { it.copy(adaptiveSound = event.enabled) }
 
             is ProtocolEvent.SoundModeChanged -> _state.update { it.copy(soundMode = event.mode) }
+
+            is ProtocolEvent.AudioModeChanged -> _state.update { current ->
+                val actual = AudioMode.fromWire(event.value)
+                val target = pendingAudioMode
+                when {
+                    target == null -> current.copy(audioMode = actual)
+
+                    actual == target -> {
+                        pendingAudioMode = null
+                        current.copy(audioMode = actual)
+                    }
+
+                    audioAttempts < AUDIO_MODE_ATTEMPTS -> {
+                        // The read may have raced the write; ask again before giving up.
+                        audioAttempts++
+                        sendAudioModeWrite(target)
+                        current
+                    }
+
+                    else -> {
+                        pendingAudioMode = null
+                        current.copy(
+                            audioMode = actual,
+                            lastError = "空间音频切换未生效：耳机仍为「${actual?.label ?: "未知"}」",
+                        )
+                    }
+                }
+            }
+
+            is ProtocolEvent.HeadTrackingChanged -> applyHeadTracking(event.enabled)
 
             is ProtocolEvent.RawConfig -> _state.update { current ->
                 val id = event.id
@@ -289,13 +331,59 @@ class BudsSession(
     fun refreshConfigs() = send(codec.getConfigs(nextSequence(), BudsUiState.CONFIG_IDS))
 
     /**
-     * Experimental: the stock app writes a per-session 4-byte token on every connect
-     * (report §10). Never sent automatically — call only from an explicit experiment.
+     * Spatial audio: `0x1D` writes the mode and `0x1E` reports the same state back. The earbuds do
+     * not push this switch, so the only proof it landed is the read-back — a mismatch is retried
+     * and finally surfaced instead of silently snapping the UI back.
      */
-    fun sendSessionToken(token: ByteArray) = send(codec.setSessionToken(nextSequence(), token))
+    fun setAudioMode(mode: AudioMode) {
+        pendingAudioMode = mode
+        audioAttempts = 1
+        _state.update { it.copy(audioMode = mode) }
+        // Leaving Xiaomi spatial audio makes head tracking meaningless, so drop it in the same turn.
+        if (mode != AudioMode.XIAOMI && _state.value.headTracking == true) {
+            _state.update { it.copy(headTracking = false) }
+            send(codec.setHeadTracking(nextSequence(), false))
+            send(codec.getConfigs(nextSequence(), listOf(ConfigIds.HEAD_TRACKING)))
+        }
+        sendAudioModeWrite(mode)
+    }
 
-    /** Experimental: `0x76 = 01`, also sent once per connection by the stock app. */
-    fun sendCompatFlag() = send(codec.setCompatFlag(nextSequence()))
+    private fun sendAudioModeWrite(mode: AudioMode) {
+        send(codec.setAudioMode(nextSequence(), mode.wire))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.AUDIO_MODE)))
+    }
+
+    fun setHeadTracking(enabled: Boolean) {
+        if (enabled && _state.value.audioMode != AudioMode.XIAOMI) {
+            _state.update { it.copy(lastError = "头部追踪仅在小米空间音频下可用") }
+            return
+        }
+        // The 0x68 read-back on this firmware reports the opposite of what the switch means, so the
+        // local intent wins and the echo is only used to resync later (e.g. after a reconnect).
+        pendingHeadTracking = enabled
+        _state.update { it.copy(headTracking = enabled) }
+        send(codec.setHeadTracking(nextSequence(), enabled))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.HEAD_TRACKING)))
+    }
+
+    /** Starts or stops the "find my earbuds" ring and keeps the stop button in sync. */
+    fun startFindBuds() = setFindBuds(true)
+
+    private fun applyHeadTracking(enabled: Boolean) {
+        val pending = pendingHeadTracking
+        if (pending != null) {
+            // Echo of our own write: keep the intent, do not let the inverted echo flip the switch.
+            pendingHeadTracking = null
+            return
+        }
+        _state.update { it.copy(headTracking = enabled) }
+    }
+
+    /** Starts or stops the "find my earbuds" ring; it is a one-shot command, not a state. */
+    fun setFindBuds(start: Boolean) {
+        _state.update { it.copy(findingBuds = start) }
+        send(codec.setFindBuds(nextSequence(), start))
+    }
 
     fun clearTransientMessages() = _state.update { it.copy(lastError = null, lastEvent = null) }
 
@@ -309,5 +397,10 @@ class BudsSession(
 
     private fun send(frame: ByteArray) {
         sink?.invoke(frame)
+    }
+
+    private companion object {
+        /** One write plus up to two retries before the read-back is treated as authoritative. */
+        const val AUDIO_MODE_ATTEMPTS = 3
     }
 }

@@ -5,15 +5,21 @@ import dev.mibuds.control.data.*
 // Independent configuration dictionary, derived from captures + RE report (§8–10).
 object ConfigIds {
     const val GESTURES = 0x02
+    const val FIND_BUDS = 0x09
     const val LONG_GESTURES = 0x0A
     const val AMBIENT_LEVEL = 0x0B
     const val WEAR = 0x0C
-    const val SESSION_TOKEN = 0x28
+    /** Write port for the audio mode; the same state is read back through [AUDIO_MODE]. */
+    const val AUDIO_MODE_WRITE = 0x1D
+    const val AUDIO_MODE = 0x1E
+    /** Connection-time clock sync: four big-endian bytes of Unix seconds. */
+    const val DEVICE_TIME = 0x28
     const val ADAPTIVE_SOUND = 0x29
     const val SOUND_MODE = 0x36
     const val EQ_CURVE = 0x37
     const val SMART_ANC = 0x66
     const val SCENE = 0x67
+    const val HEAD_TRACKING = 0x68
     const val COMPAT_FLAG = 0x76
 }
 
@@ -40,7 +46,12 @@ internal object ConfigDictionary {
         ConfigIds.SMART_ANC to ConfigCodec(1) { listOf(ProtocolEvent.SmartAnc(it.single() != 0)) },
         ConfigIds.SCENE to ConfigCodec(1) { listOf(ProtocolEvent.SceneChanged(Scene.fromWire(it.single()))) },
         ConfigIds.SOUND_MODE to ConfigCodec(2) { listOf(ProtocolEvent.SoundModeChanged(SoundMode(it[0], it[1]))) },
-        ConfigIds.SESSION_TOKEN to ConfigCodec(4),
+        ConfigIds.AUDIO_MODE to ConfigCodec(1) { listOf(ProtocolEvent.AudioModeChanged(it.single())) },
+        // Write-only port: no read-back on 0x1D itself, the state comes from 0x1E.
+        ConfigIds.AUDIO_MODE_WRITE to ConfigCodec(1),
+        ConfigIds.HEAD_TRACKING to ConfigCodec(1) { listOf(ProtocolEvent.HeadTrackingChanged(it.single() != 0)) },
+        ConfigIds.FIND_BUDS to ConfigCodec(2),
+        ConfigIds.DEVICE_TIME to ConfigCodec(4),
         ConfigIds.COMPAT_FLAG to ConfigCodec(1),
     )
 }

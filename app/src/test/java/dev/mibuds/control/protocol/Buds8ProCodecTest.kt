@@ -62,12 +62,11 @@ class Buds8ProCodecTest {
     }
 
     @Test
-    fun `session token write takes four bytes`() {
-        val token = byteArrayOf(0x6B, 0x0F, 0xD9.toByte(), 0xF9.toByte())
+    fun `device clock write carries unix seconds big endian`() {
         // Raw capture (app-handshake, also manual-1641):
-        // FE DC BA C4 F2 00 08 1D 06 00 28 6B 0F D9 F9 EF.
-        // TLV length counts category + id + four token bytes = 6, not 5.
-        assertEquals("0600286b0fd9f9", payloadOf(codec.setSessionToken(0, token)))
+        // FE DC BA C4 F2 00 08 1D 06 00 28 6B 0F D9 F9 EF -> 1796200953 Unix seconds.
+        // TLV length counts category + id + four clock bytes = 6.
+        assertEquals("0600286b0fd9f9", payloadOf(codec.setDeviceTime(0, 1_796_200_953L)))
     }
 
     @Test

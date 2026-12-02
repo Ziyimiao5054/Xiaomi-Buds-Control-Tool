@@ -47,9 +47,24 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
         writeConfig(sequence, ConfigIds.ADAPTIVE_SOUND, if (enabled) 1 else 0)
     fun setSoundMode(sequence: Byte, mode: SoundMode) =
         writeConfig(sequence, ConfigIds.SOUND_MODE, mode.first, mode.second)
-    fun setSessionToken(sequence: Byte, token: ByteArray): ByteArray {
-        require(token.size == 4)
-        return writeConfig(sequence, ConfigIds.SESSION_TOKEN, *token.map { it.toInt() and 255 }.toIntArray())
+    fun setAudioMode(sequence: Byte, value: Int) =
+        writeConfig(sequence, ConfigIds.AUDIO_MODE_WRITE, value)
+    fun setHeadTracking(sequence: Byte, enabled: Boolean) =
+        writeConfig(sequence, ConfigIds.HEAD_TRACKING, if (enabled) 1 else 0)
+    fun setFindBuds(sequence: Byte, start: Boolean) =
+        writeConfig(sequence, ConfigIds.FIND_BUDS, if (start) 1 else 0, 0x03)
+
+    /** The earbuds take a connection-time clock; four big-endian bytes of Unix seconds. */
+    fun setDeviceTime(sequence: Byte, epochSeconds: Long): ByteArray {
+        val value = epochSeconds.coerceIn(0, 0xFFFFFFFFL).toInt()
+        return writeConfig(
+            sequence,
+            ConfigIds.DEVICE_TIME,
+            (value ushr 24) and 0xFF,
+            (value ushr 16) and 0xFF,
+            (value ushr 8) and 0xFF,
+            value and 0xFF,
+        )
     }
     fun setCompatFlag(sequence: Byte) = writeConfig(sequence, ConfigIds.COMPAT_FLAG, 1)
 
@@ -137,6 +152,8 @@ sealed interface ProtocolEvent {
     data class SceneChanged(val scene: Scene?) : ProtocolEvent
     data class AdaptiveSound(val enabled: Boolean) : ProtocolEvent
     data class SoundModeChanged(val mode: SoundMode) : ProtocolEvent
+    data class AudioModeChanged(val value: Int) : ProtocolEvent
+    data class HeadTrackingChanged(val enabled: Boolean) : ProtocolEvent
     data class RawConfig(val id: Int, val hex: String) : ProtocolEvent
     data class RawRecord(val cat: Int, val hex: String) : ProtocolEvent
 }

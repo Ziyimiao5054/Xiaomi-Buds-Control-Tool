@@ -40,10 +40,6 @@ class MainActivity : ComponentActivity() {
                 val repository = remember { BudsRepository.get(context) }
                 val state by repository.state.collectAsStateWithLifecycle()
 
-                val isDebuggable = remember {
-                    (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-                }
-
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
                 ) { }
@@ -63,10 +59,11 @@ class MainActivity : ComponentActivity() {
                         setScene = repository::setScene,
                         setAdaptiveSound = repository::setAdaptiveSound,
                         setSoundMode = repository::setSoundMode,
+                        setAudioMode = repository::setAudioMode,
+                        setHeadTracking = repository::setHeadTracking,
+                        setFindBuds = repository::setFindBuds,
                         refreshConfigs = repository::refreshConfigs,
                         clearMessages = repository::clearTransientMessages,
-                        sendSessionToken = repository::sendSessionToken,
-                        sendCompatFlag = repository::sendCompatFlag,
                     )
                 }
 
@@ -74,7 +71,6 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     actions = actions,
                     onOpenBluetoothSettings = { openBluetoothSettings(context) },
-                    experimentalWritesEnabled = isDebuggable,
                     dynamicColorEnabled = dynamicColor,
                     onDynamicColorChange = themePreferences::setDynamicColor,
                 )

@@ -79,6 +79,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -134,6 +137,7 @@ import dev.mibuds.control.R
 import dev.mibuds.control.ui.theme.readableOn
 import dev.mibuds.control.data.AncLevels
 import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.BatteryStatus
 import dev.mibuds.control.data.BudsUiState
 import dev.mibuds.control.data.ConnectionPhase
@@ -159,7 +163,6 @@ fun BudsControlScreen(
     actions: BudsActions,
     onOpenBluetoothSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    experimentalWritesEnabled: Boolean = false,
     dynamicColorEnabled: Boolean = true,
     onDynamicColorChange: (Boolean) -> Unit = {},
 ) {
@@ -218,7 +221,6 @@ fun BudsControlScreen(
                     else -> SettingsPage(
                         state = state,
                         actions = actions,
-                        experimentalWritesEnabled = experimentalWritesEnabled,
                         dynamicColorEnabled = dynamicColorEnabled,
                         onDynamicColorChange = onDynamicColorChange,
                         modifier = pageModifier,
@@ -319,6 +321,13 @@ private fun modeIconRes(mode: AncMode): Int = when (mode) {
     AncMode.OFF -> R.drawable.ic_noise_control_off
     AncMode.NOISE_CANCELLING -> R.drawable.ic_noise_aware
     AncMode.TRANSPARENCY -> R.drawable.ic_hearing
+}
+
+/** Icon in front of each commuting scene: airplane, subway, and the "off" symbol. */
+private fun sceneIconRes(scene: Scene): Int = when (scene) {
+    Scene.OFF -> R.drawable.ic_noise_control_off
+    Scene.AIRPLANE -> R.drawable.ic_travel
+    Scene.TRANSIT -> R.drawable.ic_subway
 }
 
 /** Icon in front of each transparency preset; 标准 reuses the 通透 symbol. */
@@ -507,15 +516,20 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
                             shapes = groupItemShapes(index, scenes.size),
                             modifier = Modifier.weight(1f),
                         ) {
-                            if (selected) {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(ToggleButtonDefaults.IconSize),
-                                )
-                                Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
-                            }
-                            Text(scene.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Four-character labels ("公交地铁") must not ellipsize inside a third
+                            // of the card width, so this row uses the compact icon and type scale.
+                            Icon(
+                                painter = painterResource(sceneIconRes(scene)),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = scene.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -528,30 +542,32 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
             }
         }
 
-        // 智能降噪。
-        SegmentedListItem(
-            shapes = ListItemDefaults.segmentedShapes(0, 1),
-            onClick = { actions.setSmartAnc(!state.smartAnc) },
-            supportingContent = {
-                Text(
-                    if (state.smartAnc) "已开启：手动档位由耳机接管" else "按环境自动调整，开启后档位锁定",
-                )
-            },
-            trailingContent = {
-                Switch(
-                    checked = state.smartAnc,
-                    onCheckedChange = null,
-                    thumbContent = {
-                        Icon(
-                            imageVector = if (state.smartAnc) Icons.Filled.Check else Icons.Filled.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    },
-                )
-            },
-            content = { Text("智能降噪") },
-        )
+        // 智能降噪：只在降噪模式下有意义（关闭/通透时耳机不响应这个开关）。
+        if (state.ancMode == AncMode.NOISE_CANCELLING) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                onClick = { actions.setSmartAnc(!state.smartAnc) },
+                supportingContent = {
+                    Text(
+                        if (state.smartAnc) "已开启：手动档位由耳机接管" else "按环境自动调整，开启后档位锁定",
+                    )
+                },
+                trailingContent = {
+                    Switch(
+                        checked = state.smartAnc,
+                        onCheckedChange = null,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (state.smartAnc) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                    )
+                },
+                content = { Text("智能降噪") },
+            )
+        }
     }
 }
 @Composable
@@ -569,9 +585,9 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
         )
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 3),
+                shapes = ListItemDefaults.segmentedShapes(0, 4),
                 onClick = { actions.setAdaptiveSound(!state.adaptiveSound) },
-                supportingContent = { Text("0x29：单变量复测确认 1 开 / 0 关") },
+                supportingContent = { Text("根据环境与佩戴状态自动调整听感") },
                 trailingContent = {
                     Switch(
                         checked = state.adaptiveSound,
@@ -587,70 +603,95 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
                 },
                 content = { Text("自适应听感") },
             )
+            Box {
+                var audioMenuOpen by remember { mutableStateOf(false) }
+                SegmentedListItem(
+                    shapes = ListItemDefaults.segmentedShapes(1, 4),
+                    onClick = { audioMenuOpen = true },
+                    supportingContent = { Text("在杜比与小米空间音频之间切换") },
+                    trailingContent = {
+                        Text(
+                            state.audioMode?.label ?: "未读取",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    content = { Text("空间音频") },
+                )
+                // Anchor the popup at the row's trailing edge so it opens toward the right.
+                Box(Modifier.align(Alignment.BottomEnd).padding(top = 56.dp)) {
+                    DropdownMenu(
+                        expanded = audioMenuOpen,
+                        onDismissRequest = { audioMenuOpen = false },
+                        shape = MaterialTheme.shapes.large,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        AudioMode.selectable.forEach { mode ->
+                            val selected = state.audioMode == mode
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                onClick = {
+                                    audioMenuOpen = false
+                                    actions.setAudioMode(mode)
+                                },
+                                trailingIcon = {
+                                    if (selected) {
+                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                    }
+                                },
+                                colors = MenuDefaults.itemColors(
+                                    trailingIconColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(1, 3),
-                onClick = {},
-                supportingContent = { Text("0x36 两字节，仅解析出 01 01 = 均衡听感") },
-                trailingContent = {
+                shapes = ListItemDefaults.segmentedShapes(2, 4),
+                onClick = {
+                    if (state.headTrackingAvailable) {
+                        actions.setHeadTracking(!(state.headTracking ?: false))
+                    }
+                },
+                enabled = state.headTrackingAvailable,
+                supportingContent = {
                     Text(
-                        state.soundMode?.label ?: "—",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (state.headTrackingAvailable) {
+                            "转动头部时保持声音方向固定"
+                        } else {
+                            "仅小米空间音频下可用"
+                        },
                     )
                 },
-                content = { Text("音效模式") },
+                trailingContent = {
+                    Switch(
+                        checked = state.headTracking == true,
+                        onCheckedChange = null,
+                        enabled = state.headTrackingAvailable,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (state.headTracking == true) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                    )
+                },
+                content = { Text("头部追踪") },
             )
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(2, 3),
+                shapes = ListItemDefaults.segmentedShapes(3, 4),
                 onClick = {},
-                supportingContent = { Text("0x37 原始数据，结构未拆") },
+                supportingContent = { Text("耳机上报的均衡曲线") },
                 trailingContent = {
                     Text(
-                        state.eqCurveHex?.let { "${it.length / 2} B" } ?: "—",
+                        if (state.eqCurveHex != null) "已读取" else "未读取",
                         style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
                 content = { Text("均衡器曲线") },
-            )
-        }
-
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "触控",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 2),
-                onClick = {},
-                supportingContent = { Text("0x02 已读回，字段未拆，暂不支持自定义") },
-                trailingContent = {
-                    Text(
-                        hexSummary(state.gestureConfigHex),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                content = { Text("单击 / 双击 / 三击") },
-            )
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(1, 2),
-                onClick = {},
-                supportingContent = { Text("0x0A 已读回，字段未拆") },
-                trailingContent = {
-                    Text(
-                        hexSummary(state.longGestureConfigHex),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                content = { Text("长按") },
             )
         }
     }
@@ -660,7 +701,6 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
 private fun SettingsPage(
     state: BudsUiState,
     actions: BudsActions,
-    experimentalWritesEnabled: Boolean,
     dynamicColorEnabled: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     modifier: Modifier,
@@ -676,163 +716,60 @@ private fun SettingsPage(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        SegmentedListItem(
-            shapes = ListItemDefaults.segmentedShapes(0, 1),
-            onClick = { onDynamicColorChange(!dynamicColorEnabled) },
-            supportingContent = {
-                Text(
-                    if (dynamicColorEnabled) {
-                        "使用壁纸取色（Android 12+），关闭后改用品牌 Primary95"
-                    } else {
-                        "已关闭：使用品牌 Primary95 配色"
-                    },
-                )
-            },
-            trailingContent = {
-                Switch(
-                    checked = dynamicColorEnabled,
-                    onCheckedChange = null,
-                    thumbContent = {
-                        Icon(
-                            imageVector = if (dynamicColorEnabled) Icons.Filled.Check else Icons.Filled.Close,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    },
-                )
-            },
-            content = { Text("跟随系统取色") },
-        )
+        // The switch is overlaid so it stays vertically centred next to two lines of supporting text.
+        Box(Modifier.fillMaxWidth()) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                onClick = { onDynamicColorChange(!dynamicColorEnabled) },
+                supportingContent = {
+                    Text(
+                        if (dynamicColorEnabled) {
+                            "使用壁纸取色（Android 12+），关闭后改用品牌 Primary95"
+                        } else {
+                            "已关闭：使用品牌 Primary95 配色"
+                        },
+                    )
+                },
+                content = { Text("跟随系统取色") },
+            )
+            Switch(
+                checked = dynamicColorEnabled,
+                onCheckedChange = null,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+                thumbContent = {
+                    Icon(
+                        imageVector = if (dynamicColorEnabled) Icons.Filled.Check else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                },
+            )
+        }
 
         Spacer(Modifier.height(20.dp))
         Text(
-            text = "诊断",
+            text = "找回耳机",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        val entries = state.extraConfigs.entries.take(8)
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 2 + entries.size),
-                onClick = actions.refreshConfigs,
-                supportingContent = { Text("按协议档案的 id 列表重新读取") },
-                trailingContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "立即读取",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                content = { Text("重新读取配置") },
+                shapes = ListItemDefaults.segmentedShapes(0, 2),
+                onClick = { actions.setFindBuds(true) },
+                supportingContent = { Text("让耳机响铃，便于找回") },
+                content = { Text("查找耳机") },
             )
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(1, 2 + entries.size),
-                onClick = {},
-                supportingContent = { Text("未知或未拆的 id，保留原始字节") },
-                trailingContent = {
-                    Text(
-                        "${state.extraConfigs.size} 项",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                shapes = ListItemDefaults.segmentedShapes(1, 2),
+                onClick = { if (state.findingBuds) actions.setFindBuds(false) },
+                enabled = state.findingBuds,
+                supportingContent = {
+                    Text(if (state.findingBuds) "响铃中，点此停止" else "未在查找，先点上方「查找耳机」")
                 },
-                content = { Text("扩展配置") },
+                content = { Text("停止查找") },
             )
-            entries.forEachIndexed { index, (id, hex) ->
-                SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(2 + index, 2 + entries.size),
-                    onClick = {},
-                    trailingContent = {
-                        Text(
-                            hex,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    content = { Text(if (id < 0) "cat 0x%02X".format(-id) else "id 0x%02X".format(id)) },
-                )
-            }
         }
-
-        if (experimentalWritesEnabled) {
-            Spacer(Modifier.height(12.dp))
-            var confirmToken by remember { mutableStateOf(false) }
-            var confirmFlag by remember { mutableStateOf(false) }
-            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(0, 2),
-                    onClick = { confirmToken = true },
-                    supportingContent = { Text("0x28：4 字节，每次连接不同，语义未定") },
-                    trailingContent = { Text("发送", color = MaterialTheme.colorScheme.primary) },
-                    content = { Text("会话令牌（实验）") },
-                )
-                SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(1, 2),
-                    onClick = { confirmFlag = true },
-                    supportingContent = { Text("0x76 = 01，原厂每次连接写一次") },
-                    trailingContent = { Text("发送", color = MaterialTheme.colorScheme.primary) },
-                    content = { Text("兼容标志（实验）") },
-                )
-            }
-
-            if (confirmToken) {
-                AlertDialog(
-                    onDismissRequest = { confirmToken = false },
-                    title = { Text("发送 0x28 会话令牌？") },
-                    text = {
-                        Text(
-                            "报告未确定该值的语义。发送随机 4 字节可能对固件无影响，" +
-                                "也可能改变会话状态；建议先在可恢复的连接上验证。",
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            confirmToken = false
-                            actions.sendSessionToken(byteArrayOf(0x00, 0x00, 0x00, 0x00))
-                        }) { Text("发送") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmToken = false }) { Text("取消") }
-                    },
-                )
-            }
-            if (confirmFlag) {
-                AlertDialog(
-                    onDismissRequest = { confirmFlag = false },
-                    title = { Text("发送 0x76 = 01？") },
-                    text = { Text("原厂 App 每次连接都会写一次，语义未定。该写入通常幂等。") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            confirmFlag = false
-                            actions.sendCompatFlag()
-                        }) { Text("发送") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmFlag = false }) { Text("取消") }
-                    },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Text(
-            text = "协议依据 REDMI Buds 8 Pro 实机抓包逆向实现，" +
-                "协议后端为独立实现，项目原创代码使用 MIT 许可证；第三方组件保留各自许可证。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
     }
 }
 
@@ -1010,7 +947,7 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                             Text(
                                 when (state.connection) {
                                     ConnectionPhase.Idle -> "待配对"
-                                    ConnectionPhase.Handshaking -> "SAFER+"
+                                    ConnectionPhase.Handshaking -> "连接中"
                                     ConnectionPhase.Ready -> "已连接"
                                     ConnectionPhase.Failed -> "需要重试"
                                 },
@@ -1085,6 +1022,3 @@ private fun batterySummary(state: BudsUiState): String {
 
     return "${item(state.leftBattery)} / ${item(state.rightBattery)} / ${item(state.caseBattery)}"
 }
-
-private fun hexSummary(hex: String?): String =
-    if (hex == null) "—" else if (hex.length <= 12) hex else hex.take(12) + "…"
