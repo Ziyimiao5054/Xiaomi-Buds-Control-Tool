@@ -4,6 +4,8 @@
 
 <h1 align="center">小米耳机控制 · MiBuds Control</h1>
 
+<p align="center"><b>简体中文</b> · <a href="README.en.md">English</a></p>
+
 Android 应用，用于调节红米耳机的环境声、音效与设备状态。
 耳机在系统蓝牙中完成连接后，应用即可接管控制。
 
