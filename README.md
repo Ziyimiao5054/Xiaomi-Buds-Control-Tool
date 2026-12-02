@@ -92,7 +92,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [x] 音效预设与十段均衡器
 - [x] 查找耳机、佩戴三态、三路电量
 - [x] Material 3 Expressive 界面与动态取色
-- [ ] 手势自定义
+- [x] 手势自定义
 - [ ] 更多红米、小米机型验证
 - [ ] 深色主题与大字号下的完整回归
 
