@@ -11,7 +11,7 @@ app/src/main/java/dev/mibuds/control/
   data/                 状态模型与仓库
   service/              前台服务（connectedDevice）
   ui/                   Compose MD3 界面
-docs/                   协议档案、架构、工具链偏差、UI 合规、8 Pro 实现映射
+docs/                   UI 合规清单、许可证审计
 refs/                   本机设计调研资料（不参与构建，不随项目分发）
 toolchain/              本地 JDK 21 与 Gradle 9.9.1（不随仓库分发）
 ```
