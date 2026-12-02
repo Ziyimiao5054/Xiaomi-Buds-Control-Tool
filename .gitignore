@@ -32,3 +32,8 @@ AGENTS.md
 AGENTS.local.md
 CLAUDE.md
 CLAUDE.local.md
+
+# 本机签名配置与密钥库
+keystore.properties
+*.jks
+*.keystore
