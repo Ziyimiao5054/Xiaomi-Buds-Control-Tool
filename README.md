@@ -1,4 +1,8 @@
-# 小米耳机控制 · MiBuds Control
+<p align="center">
+  <img src="logo.svg" width="96" alt="小米耳机控制图标">
+</p>
+
+<h1 align="center">小米耳机控制 · MiBuds Control</h1>
 
 Android 应用，通过蓝牙 RFCOMM 控制 REDMI Buds 8 Pro 的环境声、音效与设备状态。
 协议层为独立的 Kotlin 实现，界面使用 Jetpack Compose 与 Material 3 Expressive。
