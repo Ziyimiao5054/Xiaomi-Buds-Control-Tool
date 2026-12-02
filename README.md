@@ -12,6 +12,15 @@ Android 应用，用于调节红米耳机的环境声、音效与设备状态。
 - 需要权限：蓝牙、通知、前台服务
 - 前置条件：耳机已与手机配对并处于连接状态
 
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/home-anc.png" width="230" alt="主页：降噪模式，显示降噪档位与智能降噪"><br/><sub>主页 · 降噪</sub></td>
+<td align="center"><img src="docs/screenshots/home-transparency.png" width="230" alt="主页：通透模式，显示通透档位"><br/><sub>主页 · 通透</sub></td>
+<td align="center"><img src="docs/screenshots/sound.png" width="230" alt="音效页：自适应听感、空间音频、头部追踪、音效模式与十段均衡器"><br/><sub>音效</sub></td>
+<td align="center"><img src="docs/screenshots/gestures.png" width="230" alt="触控设置：左右耳分别设置各类手势"><br/><sub>触控</sub></td>
+</tr>
+</table>
+
 ## 功能
 
 ### 环境声
