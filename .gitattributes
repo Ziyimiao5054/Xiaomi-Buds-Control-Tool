@@ -1,0 +1,17 @@
+# Normalise line endings in the repository; keep Windows-only scripts CRLF.
+* text=auto eol=lf
+
+# Git/Windows launchers keep CRLF so they run from cmd.exe
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+gradlew text eol=lf
+
+# Binary assets
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.webp   binary
+*.gif    binary
+*.jar    binary
+*.keystore binary
+*.jks    binary
