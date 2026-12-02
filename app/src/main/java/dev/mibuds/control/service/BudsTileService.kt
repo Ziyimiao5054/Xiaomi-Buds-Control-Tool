@@ -6,6 +6,7 @@ import android.widget.Toast
 import dev.mibuds.control.data.BudsRepository
 import dev.mibuds.control.data.BudsUiState
 import dev.mibuds.control.data.ConnectionPhase
+import android.os.Build
 import dev.mibuds.control.util.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +31,14 @@ abstract class BudsTileService : TileService() {
     /** Secondary line under the tile label; empty when the platform cannot show one. */
     protected abstract fun subtitle(state: BudsUiState): String
 
-    /** Applies the next value; called only while the earbuds are connected. */
+    /** Applies the next value; runs once the control channel is ready. */
     protected abstract fun apply()
+
+    /**
+     * What the tile shows immediately after a tap: `active` and the subtitle. The earbuds may take
+     * a while to confirm — or the channel may still be opening — so the tile must not wait for them.
+     */
+    protected abstract fun preview(state: BudsUiState): Pair<Boolean, String>
 
     override fun onStartListening() {
         super.onStartListening()
@@ -49,13 +56,25 @@ abstract class BudsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val state = BudsRepository.get(this).state.value
-        if (state.connection != ConnectionPhase.Ready) {
-            Toast.makeText(this, "耳机未连接", Toast.LENGTH_SHORT).show()
-            return
+        val repository = BudsRepository.get(this)
+        val state = repository.state.value
+        AppLog.d("BudsTileService", "${javaClass.simpleName} click@${System.currentTimeMillis()} connection=${state.connection}")
+
+        // 1. 立刻显示点击后的结果，不等耳机回报。
+        val (active, subtitle) = preview(state)
+        qsTile?.let { tile ->
+            tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = subtitle
+            tile.updateTile()
         }
-        runCatching { apply() }.onFailure { AppLog.e("BudsTileService", "tile action failed", it) }
-        render(state)
+
+        // 2. 通道没就绪就排队，等握手完成后下发，而不是丢掉这次点击。
+        repository.runWhenConnected { ready ->
+            AppLog.d("BudsTileService", "${javaClass.simpleName} apply@${System.currentTimeMillis()}")
+            runCatching { apply() }
+                .onFailure { AppLog.e("BudsTileService", "tile action failed", it) }
+            render(ready.state.value)
+        }
     }
 
     override fun onDestroy() {

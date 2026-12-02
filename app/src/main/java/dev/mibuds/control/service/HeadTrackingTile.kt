@@ -15,6 +15,11 @@ class HeadTrackingTile : BudsTileService() {
         else -> "已关闭"
     }
 
+    override fun preview(state: BudsUiState): Pair<Boolean, String> {
+        val next = state.headTracking != true
+        return next to if (next) "已开启" else "已关闭"
+    }
+
     override fun apply() {
         val repository = BudsRepository.get(this)
         repository.setHeadTrackingWithExclusive(repository.state.value.headTracking != true)

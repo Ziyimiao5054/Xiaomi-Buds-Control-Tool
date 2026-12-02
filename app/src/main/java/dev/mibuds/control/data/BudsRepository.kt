@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -151,33 +153,44 @@ class BudsRepository private constructor(context: Context) {
 
     /** Refresh is also the retry action: a failed session requires a fresh socket + handshake. */
     /** Control-centre helpers: each one reads the current state and applies the next value. */
-    fun cycleAncMode() {
-        val next = when (state.value.ancMode) {
-            AncMode.OFF -> AncMode.NOISE_CANCELLING
-            AncMode.NOISE_CANCELLING -> AncMode.TRANSPARENCY
-            AncMode.TRANSPARENCY -> AncMode.OFF
-        }
+    /** Tile toggle: noise cancelling on/off only. */
+    fun toggleAncMode() {
+        val next = ModeCycles.nextAncToggle(state.value.ancMode)
+        AppLog.d("BudsRepository", "toggleAncMode -> $next")
         session.setAncMode(next)
     }
 
-    fun cycleScene() {
-        val next = when (state.value.scene) {
-            null, Scene.OFF -> Scene.TRANSIT
-            Scene.TRANSIT -> Scene.AIRPLANE
-            Scene.AIRPLANE -> Scene.OFF
-        }
+    /** Tile toggle: commuting scene on/off. */
+    fun toggleScene() {
+        val next = ModeCycles.nextSceneToggle(state.value.scene)
+        AppLog.d("BudsRepository", "toggleScene -> $next")
         session.setScene(next)
     }
 
-    fun cycleSoundPreset() {
-        val order = listOf(
-            SoundPreset.BALANCED,
-            SoundPreset.VOICE,
-            SoundPreset.BASS,
-            SoundPreset.TREBLE,
-        )
-        val index = order.indexOf(state.value.soundPreset).takeIf { it >= 0 } ?: -1
-        session.setSoundPreset(order[(index + 1) % order.size])
+    fun cycleSoundPreset() = session.setSoundPreset(ModeCycles.nextSoundPreset(state.value.soundPreset))
+
+    /**
+     * Runs [action] as soon as the control channel is up.
+     *
+     * A tile tap can arrive while the process is only just starting, so the action has to wait for
+     * the handshake instead of being dropped; the caller renders the intended result immediately.
+     */
+    fun runWhenConnected(timeoutMs: Long = CONNECT_WAIT_MS, action: (BudsRepository) -> Unit) {
+        if (state.value.connection == ConnectionPhase.Ready) {
+            action(this)
+            return
+        }
+        scope.launch {
+            val ready = withTimeoutOrNull(timeoutMs) {
+                state.first { it.connection == ConnectionPhase.Ready }
+            }
+            if (ready == null) {
+                AppLog.w("BudsRepository", "action dropped: control channel not ready")
+            } else {
+                AppLog.d("BudsRepository", "queued action running (channel ready)")
+                action(this@BudsRepository)
+            }
+        }
     }
 
     /**
@@ -249,6 +262,9 @@ class BudsRepository private constructor(context: Context) {
     companion object {
         /** Backoff per reopen attempt; the earbuds close an idle control channel by themselves. */
         private val REOPEN_DELAYS_MS = longArrayOf(2_000, 6_000, 20_000)
+
+        /** How long a tile tap waits for the channel to come up before giving up. */
+        private const val CONNECT_WAIT_MS = 20_000L
 
         @Volatile
         private var instance: BudsRepository? = null
