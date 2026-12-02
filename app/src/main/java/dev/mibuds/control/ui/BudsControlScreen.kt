@@ -9,11 +9,9 @@ package dev.mibuds.control.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.draw.alpha
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -90,11 +88,20 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import kotlinx.coroutines.CancellationException
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.NavHost
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import dev.mibuds.control.data.Ear
+import dev.mibuds.control.data.Feature
+import dev.mibuds.control.data.ThemeMode
 import android.net.Uri
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
@@ -191,22 +198,23 @@ fun BudsControlScreen(
     onOpenBluetoothSettings: () -> Unit,
     modifier: Modifier = Modifier,
     appVersion: String = "",
+    onExportTrace: () -> Unit = {},
+    hiddenFeatures: Set<Feature> = emptySet(),
+    onFeatureVisibilityChange: (Feature, Boolean) -> Unit = { _, _ -> },
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeModeChange: (ThemeMode) -> Unit = {},
     dynamicColorEnabled: Boolean = true,
     onDynamicColorChange: (Boolean) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    var gesturesOpen by rememberSaveable { mutableStateOf(false) }
-    val gestureProgress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val slideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    LaunchedEffect(gesturesOpen) {
-        if (gesturesOpen) gestureProgress.animateTo(1f, slideSpec)
-    }
     val titles = listOf("耳机控制", "音效", "设置")
+    val navController = rememberNavController()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val pageSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val pageEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val slideSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val navFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
     LaunchedEffect(state.lastError, state.lastEvent) {
         val message = state.lastError ?: state.lastEvent ?: return@LaunchedEffect
@@ -214,98 +222,113 @@ fun BudsControlScreen(
         actions.clearMessages()
     }
 
-    Box(modifier.fillMaxSize()) {
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { TypewriterTitle(text = titles[selectedTab]) },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-                actions = {
-                    IconButton(onClick = actions.refreshConfigs) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "重新读取设备配置")
-                    }
-                },
-            )
+    // 单一导航宿主：返回栈、页面转场与预见性返回都由库负责，
+    // 页面里不再手写 gesture.progress、位移或缩放。
+    NavHost(
+        navController = navController,
+        startDestination = ROUTE_MAIN,
+        // 转场期间会露出宿主底色，必须用主题色，否则显示窗口的白色默认背景。
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        enterTransition = {
+            slideInHorizontally(slideSpatial) { width -> width / 5 } + fadeIn(navFade)
         },
-        contentWindowInsets = WindowInsets.safeDrawing.only(
-            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-        ),
-    ) { padding ->
-        Box(Modifier.fillMaxSize()) {
-            val pageModifier = Modifier.fillMaxSize().padding(padding)
-            // Fade-through: outgoing page fades out and shrinks to 92 %, incoming fades in from 92 %.
-            AnimatedContent(
-                targetState = selectedTab,
-                transitionSpec = {
-                    // Fade-through between the four related tabs: outgoing page fades out and
-                    // shrinks to 92 %, incoming fades in from 92 % (no cross-fade of unrelated pages).
-                    (fadeIn(pageEffects) + scaleIn(pageSpatial, initialScale = 0.92f))
-                        .togetherWith(fadeOut(pageEffects) + scaleOut(pageSpatial, targetScale = 0.92f))
+        exitTransition = {
+            slideOutHorizontally(slideSpatial) { width -> -width / 12 } + fadeOut(navFade)
+        },
+        popEnterTransition = {
+            slideInHorizontally(slideSpatial) { width -> -width / 12 } + fadeIn(navFade)
+        },
+        popExitTransition = {
+            slideOutHorizontally(slideSpatial) { width -> width / 5 } + fadeOut(navFade)
+        },
+    ) {
+        composable(ROUTE_MAIN) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    LargeFlexibleTopAppBar(
+                        title = { TypewriterTitle(text = titles[selectedTab]) },
+                        scrollBehavior = scrollBehavior,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        actions = {
+                            IconButton(onClick = actions.refreshConfigs) {
+                                Icon(Icons.Filled.Refresh, contentDescription = "重新读取设备配置")
+                            }
+                        },
+                    )
                 },
-                label = "page",
-            ) { tab ->
-                when (tab) {
-                    0 -> HomePage(state, actions, onOpenBluetoothSettings, pageModifier)
-                    1 -> SoundPage(state, actions, pageModifier)
-                    else -> SettingsPage(
-                        state = state,
-                        actions = actions,
-                        appVersion = appVersion,
-                        onOpenGestures = { gesturesOpen = true },
-                        dynamicColorEnabled = dynamicColorEnabled,
-                        onDynamicColorChange = onDynamicColorChange,
-                        modifier = pageModifier,
+                contentWindowInsets = WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                ),
+            ) { padding ->
+                Box(Modifier.fillMaxSize()) {
+                    val pageModifier = Modifier.fillMaxSize().padding(padding)
+                    // Fade-through between related tabs: outgoing page shrinks to 92 %, incoming
+                    // grows back from 92 % (no cross-fade of unrelated pages).
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            (fadeIn(pageEffects) + scaleIn(pageSpatial, initialScale = 0.92f))
+                                .togetherWith(
+                                    fadeOut(pageEffects) + scaleOut(pageSpatial, targetScale = 0.92f),
+                                )
+                        },
+                        label = "page",
+                    ) { tab ->
+                        when (tab) {
+                            0 -> HomePage(
+                                state,
+                                actions,
+                                onOpenBluetoothSettings,
+                                hiddenFeatures,
+                                pageModifier,
+                            )
+                            1 -> SoundPage(state, actions, hiddenFeatures, pageModifier)
+                            else -> SettingsPage(
+                                state = state,
+                                actions = actions,
+                                appVersion = appVersion,
+                                onOpenGestures = { navController.navigate(ROUTE_GESTURES) },
+                                onExportTrace = onExportTrace,
+                                        hiddenFeatures = hiddenFeatures,
+                                onFeatureVisibilityChange = onFeatureVisibilityChange,
+                                themeMode = themeMode,
+                                onThemeModeChange = onThemeModeChange,
+                                dynamicColorEnabled = dynamicColorEnabled,
+                                onDynamicColorChange = onDynamicColorChange,
+                                modifier = pageModifier,
+                            )
+                        }
+                    }
+
+                    AppNavigationBar(
+                        selectedIndex = selectedTab,
+                        onSelect = { selectedTab = it },
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
-
-            AppNavigationBar(
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
         }
-    }
 
-        // 触控设置是独立界面：进入/退出走同一套位移动画，返回手势支持预见性返回。
-        if (gesturesOpen || gestureProgress.value > 0f) {
-            PredictiveBackHandler(enabled = gesturesOpen) { events ->
-                try {
-                    events.collect { back -> gestureProgress.snapTo(1f - back.progress) }
-                    gesturesOpen = false
-                    gestureProgress.animateTo(0f, slideSpec)
-                } catch (cancelled: CancellationException) {
-                    gestureProgress.animateTo(1f, slideSpec)
-                    throw cancelled
-                }
-            }
+        composable(ROUTE_GESTURES) {
             GestureSettingsScreen(
                 state = state,
                 actions = actions,
-                onBack = {
-                    scope.launch {
-                        gesturesOpen = false
-                        gestureProgress.animateTo(0f, slideSpec)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        translationX = size.width * (1f - gestureProgress.value) * 0.18f
-                        alpha = 0.55f + 0.45f * gestureProgress.value
-                    },
+                onBack = { navController.popBackStack() },
             )
         }
     }
 }
 
+private const val ROUTE_MAIN = "main"
+private const val ROUTE_GESTURES = "gestures"
 // ---------------------------------------------------------------------------------------
 // Top bar title
 // ---------------------------------------------------------------------------------------
@@ -372,6 +395,7 @@ private fun HomePage(
     state: BudsUiState,
     actions: BudsActions,
     onOpenBluetoothSettings: () -> Unit,
+    hiddenFeatures: Set<Feature>,
     modifier: Modifier,
 ) {
     Column(
@@ -381,7 +405,7 @@ private fun HomePage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         StatusHeroCard(state = state, onClick = onOpenBluetoothSettings)
-        AmbientControls(state = state, actions = actions)
+        AmbientControls(state = state, actions = actions, hiddenFeatures = hiddenFeatures)
     }
 }
 
@@ -407,7 +431,7 @@ private fun levelIconRes(level: TransparencyLevel): Int = when (level) {
 }
 
 @Composable
-private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
+private fun AmbientControls(state: BudsUiState, actions: BudsActions, hiddenFeatures: Set<Feature>) {
     val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val offsetSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -559,7 +583,8 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
 
                 // 智能降噪：只在降噪模式下有意义，所以跟着档位区一起展开/收起。
                 AnimatedVisibility(
-                    visible = state.ancMode == AncMode.NOISE_CANCELLING,
+                    visible = state.ancMode == AncMode.NOISE_CANCELLING &&
+                        Feature.SMART_ANC !in hiddenFeatures,
                     enter = fadeIn(fadeSpec) + expandVertically(sizeSpec, expandFrom = Alignment.Top),
                     exit = fadeOut(fadeSpec) + shrinkVertically(sizeSpec, shrinkTowards = Alignment.Bottom),
                 ) {
@@ -597,8 +622,8 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
             }
         }
 
-        // 通勤场景。
-        Surface(
+        // 通勤场景（可在设置 → 功能显示里隐藏）。
+        if (Feature.COMMUTE_SCENE !in hiddenFeatures) Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
             color = ListItemDefaults.colors().containerColor,
@@ -651,7 +676,12 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions) {
     }
 }
 @Composable
-private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifier) {
+private fun SoundPage(
+    state: BudsUiState,
+    actions: BudsActions,
+    hiddenFeatures: Set<Feature>,
+    modifier: Modifier,
+) {
     val sizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     Column(
@@ -665,9 +695,17 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
+        val soundRows = listOf(
+            Feature.ADAPTIVE_SOUND,
+            Feature.SPATIAL_AUDIO,
+            Feature.HEAD_TRACKING,
+            Feature.SOUND_PRESET,
+        ).filter { it !in hiddenFeatures }
+        val soundRowCount = soundRows.size
+        var soundSlot = 0
         Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 4),
+            if (Feature.ADAPTIVE_SOUND !in hiddenFeatures) SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(soundSlot++, soundRowCount),
                 onClick = { actions.setAdaptiveSound(!state.adaptiveSound) },
                 supportingContent = { Text("根据环境与佩戴状态自动调整听感") },
                 trailingContent = {
@@ -685,10 +723,10 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
                 },
                 content = { Text("自适应听感") },
             )
-            Box {
+            if (Feature.SPATIAL_AUDIO !in hiddenFeatures) Box {
                 var audioMenuOpen by remember { mutableStateOf(false) }
                 SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(1, 4),
+                    shapes = ListItemDefaults.segmentedShapes(soundSlot++, soundRowCount),
                     onClick = { audioMenuOpen = true },
                     supportingContent = { Text("在杜比与小米空间音频之间切换") },
                     trailingContent = {
@@ -729,8 +767,8 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
                     }
                 }
             }
-            SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(2, 4),
+            if (Feature.HEAD_TRACKING !in hiddenFeatures) SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(soundSlot++, soundRowCount),
                 onClick = {
                     if (state.headTrackingAvailable) {
                         actions.setHeadTracking(!(state.headTracking ?: false))
@@ -762,10 +800,10 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
                 },
                 content = { Text("头部追踪") },
             )
-            Box {
+            if (Feature.SOUND_PRESET !in hiddenFeatures) Box {
                 var presetMenuOpen by remember { mutableStateOf(false) }
                 SegmentedListItem(
-                    shapes = ListItemDefaults.segmentedShapes(3, 4),
+                    shapes = ListItemDefaults.segmentedShapes(soundSlot++, soundRowCount),
                     onClick = { presetMenuOpen = true },
                     supportingContent = { Text("选择预设，或切到自定义手调十段均衡") },
                     trailingContent = {
@@ -810,7 +848,7 @@ private fun SoundPage(state: BudsUiState, actions: BudsActions, modifier: Modifi
 
         // 自定义曲线：只在预设切到「自定义」时展开，动画与档位区同一套 spec。
         AnimatedVisibility(
-            visible = state.soundPreset == SoundPreset.CUSTOM,
+            visible = state.soundPreset == SoundPreset.CUSTOM && Feature.EQUALIZER !in hiddenFeatures,
             enter = fadeIn(fadeSpec) + expandVertically(sizeSpec, expandFrom = Alignment.Top),
             exit = fadeOut(fadeSpec) + shrinkVertically(sizeSpec, shrinkTowards = Alignment.Bottom),
         ) {
@@ -971,6 +1009,60 @@ private fun GestureSettingsScreen(
                             content = { Text(label) },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/** Feature visibility: noise cancelling and transparency are fixed, everything else can be hidden. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FeatureVisibilitySheet(
+    hiddenFeatures: Set<Feature>,
+    onChange: (Feature, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("显示内容", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "关闭某项后，对应的卡片或开关会从界面上移除；设置本身不会被改写。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                Feature.entries.forEachIndexed { index, feature ->
+                    val visible = feature !in hiddenFeatures
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(index, Feature.entries.size),
+                        onClick = { onChange(feature, !visible) },
+                        trailingContent = {
+                            Switch(
+                                checked = visible,
+                                onCheckedChange = null,
+                                thumbContent = {
+                                    Icon(
+                                        imageVector = if (visible) Icons.Filled.Check else Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    )
+                                },
+                            )
+                        },
+                        content = { Text(feature.label) },
+                    )
                 }
             }
         }
@@ -1139,6 +1231,11 @@ private fun SettingsPage(
     actions: BudsActions,
     appVersion: String,
     onOpenGestures: () -> Unit,
+    onExportTrace: () -> Unit,
+    hiddenFeatures: Set<Feature>,
+    onFeatureVisibilityChange: (Feature, Boolean) -> Unit,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     dynamicColorEnabled: Boolean,
     onDynamicColorChange: (Boolean) -> Unit,
     modifier: Modifier,
@@ -1154,11 +1251,56 @@ private fun SettingsPage(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        // The switch is overlaid so it stays vertically centred; the text keeps a matching right
-        // inset so a wrapped line never runs underneath it.
-        Box(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            // 深色模式：与音效模式同一套下拉菜单。
+            Box(Modifier.fillMaxWidth()) {
+                var themeMenuOpen by remember { mutableStateOf(false) }
+                SegmentedListItem(
+                    shapes = ListItemDefaults.segmentedShapes(0, 2),
+                    onClick = { themeMenuOpen = true },
+                    supportingContent = { Text("跟随系统设置，或强制使用深色 / 浅色") },
+                    trailingContent = {
+                        Text(
+                            themeMode.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    content = { Text("深色模式") },
+                )
+                Box(Modifier.align(Alignment.BottomEnd).padding(top = 56.dp)) {
+                    DropdownMenu(
+                        expanded = themeMenuOpen,
+                        onDismissRequest = { themeMenuOpen = false },
+                        shape = MaterialTheme.shapes.large,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            DropdownMenuItem(
+                                text = { Text(mode.label) },
+                                onClick = {
+                                    themeMenuOpen = false
+                                    onThemeModeChange(mode)
+                                },
+                                trailingIcon = {
+                                    if (themeMode == mode) {
+                                        Icon(Icons.Filled.Check, contentDescription = null)
+                                    }
+                                },
+                                colors = MenuDefaults.itemColors(
+                                    trailingIconColor = MaterialTheme.colorScheme.primary,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // The switch is overlaid so it stays vertically centred; the text keeps a matching right
+            // inset so a wrapped line never runs underneath it.
+            Box(Modifier.fillMaxWidth()) {
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                shapes = ListItemDefaults.segmentedShapes(1, 2),
                 onClick = { onDynamicColorChange(!dynamicColorEnabled) },
                 supportingContent = {
                     Text(
@@ -1186,8 +1328,46 @@ private fun SettingsPage(
                     )
                 },
             )
+            }
         }
 
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "功能显示",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        var featuresOpen by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxWidth()) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                onClick = { featuresOpen = true },
+                supportingContent = {
+                    Text(
+                        "在不支持某些功能的旧耳机上，可隐藏对应的卡片与开关",
+                        modifier = Modifier.padding(end = 64.dp),
+                    )
+                },
+                content = { Text("自定义显示内容", modifier = Modifier.padding(end = 64.dp)) },
+            )
+            // 箭头用覆盖层放在垂直中线，避免跟随多行文字贴顶。
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+            )
+        }
+        if (featuresOpen) {
+            FeatureVisibilitySheet(
+                hiddenFeatures = hiddenFeatures,
+                onChange = onFeatureVisibilityChange,
+                onDismiss = { featuresOpen = false },
+            )
+        }
+
+        if (Feature.FIND_BUDS !in hiddenFeatures) {
         Spacer(Modifier.height(20.dp))
         Text(
             text = "找回耳机",
@@ -1212,18 +1392,55 @@ private fun SettingsPage(
                 content = { Text("停止查找") },
             )
         }
+        }
 
         Spacer(Modifier.height(20.dp))
+        if (Feature.GESTURES !in hiddenFeatures) {
         Text(
             text = "触控",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        SegmentedListItem(
-            shapes = ListItemDefaults.segmentedShapes(0, 1),
-            onClick = onOpenGestures,
-            supportingContent = { Text("分别设置左右耳的单击、双击、三击、长按与滑动") },
+        Box(Modifier.fillMaxWidth()) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                onClick = onOpenGestures,
+                supportingContent = {
+                    Text(
+                        "分别设置左右耳的单击、双击、三击、长按与滑动",
+                        modifier = Modifier.padding(end = 64.dp),
+                    )
+                },
+                content = { Text("手势", modifier = Modifier.padding(end = 64.dp)) },
+            )
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+            )
+        }
+        }
+
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "诊断",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 2),
+                onClick = actions.sweepConfigs,
+                supportingContent = { Text("向耳机询问所有配置项，未识别的会写进导出日志") },
+                content = { Text("扫描配置项") },
+            )
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(1, 2),
+                onClick = onExportTrace,
+            supportingContent = { Text("把控制通道的收发记录保存为文件，便于反馈问题") },
             trailingContent = {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -1231,8 +1448,9 @@ private fun SettingsPage(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
-            content = { Text("手势") },
-        )
+                content = { Text("导出调试日志") },
+            )
+        }
 
         Spacer(Modifier.height(20.dp))
         Text(

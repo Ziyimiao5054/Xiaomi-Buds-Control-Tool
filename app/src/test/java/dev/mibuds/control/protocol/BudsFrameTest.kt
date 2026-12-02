@@ -11,6 +11,25 @@ import org.junit.Test
 class BudsFrameTest {
 
     @Test
+    fun `accumulator skips a frame with an unknown type and keeps the next one`() {
+        // Header and length are valid, but 0x87 is not a message type this firmware uses.
+        val bogus = "fedcba8702000300aabbef".hexToBytes()
+        val good = BudsFrame.encode(MessageType.PHONE_REQUEST, Opcode.GET_DEVICE_INFO, 0x01, byteArrayOf(0x00))
+        val frames = BudsFrame.Accumulator().feed(bogus + good)
+        assertEquals(1, frames.size)
+        assertEquals(Opcode.GET_DEVICE_INFO, frames[0].opcode)
+        assertEquals(0x01.toByte(), frames[0].sequence)
+    }
+
+    @Test
+    fun `accumulator discards pure noise between frames`() {
+        val good = BudsFrame.encode(MessageType.PHONE_REQUEST, Opcode.GET_CONFIG, 0x00, "0002".hexToBytes())
+        val frames = BudsFrame.Accumulator().feed("11223344".hexToBytes() + good)
+        assertEquals(1, frames.size)
+        assertEquals(Opcode.GET_CONFIG, frames[0].opcode)
+    }
+
+    @Test
     fun `anc request matches reference bytes`() {
         val frame = BudsFrame.encode(
             MessageType.PHONE_REQUEST,

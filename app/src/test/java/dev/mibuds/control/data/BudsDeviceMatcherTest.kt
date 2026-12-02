@@ -21,6 +21,19 @@ class BudsDeviceMatcherTest {
             "Xiaomi Earbuds Basic 2",
             "Mi True Wireless Earphones 2",
             "Mi Air2 SE",
+            "Redmi AirDots 3",
+            "Xiaomi 蓝牙耳机",
+        ).forEach { assertTrue("\"$it\" should match", BudsDeviceMatcher.isTargetName(it)) }
+    }
+
+    @Test
+    fun `matches Chinese device names`() {
+        listOf(
+            "小米真无线降噪耳机",
+            "小米蓝牙耳机 Air2",
+            "小米耳塞",
+            "红米蓝牙耳机",
+            "Redmi Buds 8 Pro 活力版",
         ).forEach { assertTrue("\"$it\" should match", BudsDeviceMatcher.isTargetName(it)) }
     }
 
@@ -34,6 +47,9 @@ class BudsDeviceMatcherTest {
             "Soundcore Liberty 4",
             "Redmi Note 13 Pro",
             "Xiaomi Smart Band 8",
+            "Xiaomi Pad 6",
+            "Mi Band 8",
+            "小米手环 8",
             "小米蓝牙音箱",
         ).forEach { assertFalse("\"$it\" should not match", BudsDeviceMatcher.isTargetName(it)) }
     }

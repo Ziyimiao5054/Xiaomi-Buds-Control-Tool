@@ -1,5 +1,6 @@
 package dev.mibuds.control.data
 
+import dev.mibuds.control.util.AppLog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -64,7 +65,7 @@ class SystemLinkWatcher(
             val device: BluetoothDevice =
                 (intent?.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) as? BluetoothDevice) ?: return
             val name = runCatching { device.name }.getOrNull()
-            Log.d(TAG, "broadcast ${intent.action} ${device.address} name=$name target=${BudsDeviceMatcher.isTargetName(name)}")
+            AppLog.d(TAG, "broadcast ${intent.action} ${device.address} name=$name target=${BudsDeviceMatcher.isTargetName(name)}")
             when (intent.action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     if (!BudsDeviceMatcher.isTargetName(name)) return
@@ -96,10 +97,10 @@ class SystemLinkWatcher(
                 )
             }.onSuccess {
                 registered = true
-                Log.d(TAG, "receiver registered")
+                AppLog.d(TAG, "receiver registered")
             }.onFailure {
                 registered = false
-                Log.w(TAG, "receiver registration failed", it)
+                AppLog.e(TAG, "receiver registration failed", it)
             }
         }
         checkNow()
@@ -134,7 +135,7 @@ class SystemLinkWatcher(
         val headsetState = runCatching {
             btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET)
         }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
-        Log.d(TAG, "checkNow a2dp=$a2dpState headset=$headsetState attached=${seen.size}")
+        AppLog.d(TAG, "checkNow a2dp=$a2dpState headset=$headsetState attached=${seen.size}")
 
         listOf(BluetoothProfile.A2DP to a2dpState, BluetoothProfile.HEADSET to headsetState)
             .filter { it.second == BluetoothProfile.STATE_CONNECTED }
@@ -142,12 +143,12 @@ class SystemLinkWatcher(
                 val listener = object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(p: Int, proxy: BluetoothProfile) {
                         val connected = runCatching { proxy.connectedDevices }.getOrDefault(emptyList())
-                        Log.d(TAG, "profile $p connected=${connected.map { it.address + "/" + it.name }}")
+                        AppLog.d(TAG, "profile $p connected=${connected.map { it.address + "/" + it.name }}")
                         connected.forEach { device ->
                             if (BudsDeviceMatcher.isTargetName(runCatching { device.name }.getOrNull()) &&
                                 seen.add(device.address)
                             ) {
-                                Log.d(TAG, "attach target ${device.address} ${device.name}")
+                                AppLog.d(TAG, "attach target ${device.address} ${device.name}")
                                 onTargetConnected(device)
                             }
                         }
@@ -157,7 +158,7 @@ class SystemLinkWatcher(
 
                     override fun onServiceDisconnected(p: Int) {
                         querying = false
-                        Log.d(TAG, "profile $p disconnected")
+                        AppLog.d(TAG, "profile $p disconnected")
                     }
                 }
                 runCatching { btAdapter.getProfileProxy(context, listener, profile) }

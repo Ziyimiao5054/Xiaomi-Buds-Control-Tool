@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 调试日志写在应用外部私有目录，通过分享面板交给用户 -->
+    <external-files-path name="trace" path="." />
+    <files-path name="internal" path="." />
+</paths>

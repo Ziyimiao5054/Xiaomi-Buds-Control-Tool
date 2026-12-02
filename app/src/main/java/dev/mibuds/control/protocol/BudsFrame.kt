@@ -103,10 +103,25 @@ object BudsFrame {
             val frames = ArrayList<BudsMessage>(2)
             while (true) {
                 val start = data.indexOfHeader()
+                if (start >= data.size) {
+                    // No header in what we have: keep the last two bytes, they may be partial.
+                    data = if (data.size >= 2) data.copyOfRange(data.size - 2, data.size) else data
+                    break
+                }
                 if (start > 0) data = data.copyOfRange(start, data.size)
+
                 val size = frameSizeAt(data, 0)
                 if (size <= 0 || data.size < size) break
-                frames += decode(data, 0)
+
+                // A frame can pass the header and length checks and still carry a type or payload
+                // this firmware does not use (or the stream slipped out of sync). Dropping one byte
+                // and rescanning keeps the rest of the stream alive instead of failing the session.
+                val message = runCatching { decode(data, 0) }.getOrNull()
+                if (message == null) {
+                    data = data.copyOfRange(1, data.size)
+                    continue
+                }
+                frames += message
                 data = data.copyOfRange(size, data.size)
             }
             pending = data

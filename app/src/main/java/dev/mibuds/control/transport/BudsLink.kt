@@ -3,6 +3,7 @@ package dev.mibuds.control.transport
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.util.Log
+import dev.mibuds.control.util.AppLog
 import dev.mibuds.control.protocol.BudsFrame
 import dev.mibuds.control.protocol.BudsMessage
 import kotlinx.coroutines.CoroutineScope
@@ -46,13 +47,22 @@ class BudsLink(
             socket.close()
             throw CancellationException("Control channel was closed during connect")
         }
-        Log.d("BudsLink", "socket connected to ${device.address}")
+        AppLog.d("BudsLink", "socket connected to ${device.address}")
         this@BudsLink.socket = socket
         val pipe = BudsStream(socket.inputStream, socket.outputStream, { socket.close() }, onClosed)
         stream = pipe
         val accumulator = BudsFrame.Accumulator()
         readJob = scope.launch(Dispatchers.IO) {
-            pipe.read { bytes -> accumulator.feed(bytes).forEach { if (pipe.isOpen) onMessage(it) } }
+            pipe.read { bytes ->
+                ChannelTrace.rx(bytes)
+                accumulator.feed(bytes).forEach { message ->
+                    if (pipe.isOpen) {
+                        // One malformed frame must not tear the session down.
+                        runCatching { onMessage(message) }
+                            .onFailure { AppLog.w("BudsLink", "dropped frame: ${it.message}") }
+                    }
+                }
+            }
         }
     }
 
@@ -100,7 +110,8 @@ class BudsLink(
 
     fun send(bytes: ByteArray) {
         val pipe = stream?.takeIf { it.isOpen } ?: return
-        Log.d("BudsLink", "tx " + bytes.joinToString("") { "%02x".format(it) })
+        AppLog.d("BudsLink", "tx " + bytes.joinToString("") { "%02x".format(it) })
+        ChannelTrace.tx(bytes)
         pipe.send(bytes)
     }
 

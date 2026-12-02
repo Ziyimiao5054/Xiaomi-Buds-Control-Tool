@@ -36,5 +36,6 @@ class BudsActions(
     val setHeadTracking: (Boolean) -> Unit = {},
     val setFindBuds: (Boolean) -> Unit = {},
     val refreshConfigs: () -> Unit = {},
+    val sweepConfigs: () -> Unit = {},
     val clearMessages: () -> Unit = {},
 )

@@ -21,18 +21,23 @@ object ConfigIds {
     const val SMART_ANC = 0x66
     const val SCENE = 0x67
     const val HEAD_TRACKING = 0x68
+    /** Four bytes of BCD nibbles, e.g. `12 37 12 37` = 1.2.3.7. */
+    const val FIRMWARE = 0x47
     const val COMPAT_FLAG = 0x76
 }
 
 internal class ConfigCodec(
     private val width: Int,
+    /** Some ids are pushed with extra trailing bytes; the reader decides what to keep. */
+    private val maxWidth: Int = width,
     private val read: (List<Int>) -> List<ProtocolEvent> = { emptyList() },
 ) {
     fun encode(id: Int, values: IntArray): ByteArray {
         require(values.size == width && values.all { it in 0..255 })
         return tlv(0, byteArrayOf(id.toByte()) + values.map(Int::toByte).toByteArray())
     }
-    fun decode(values: List<Int>): List<ProtocolEvent> = if (values.size == width) read(values) else emptyList()
+    fun decode(values: List<Int>): List<ProtocolEvent> =
+        if (values.size in width..maxWidth) read(values) else emptyList()
 }
 
 internal object ConfigDictionary {
@@ -45,7 +50,10 @@ internal object ConfigDictionary {
         ConfigIds.WEAR to ConfigCodec(1) { listOf(ProtocolEvent.Wear(WearState.fromMask(it.single()))) },
         ConfigIds.ADAPTIVE_SOUND to ConfigCodec(1) { listOf(ProtocolEvent.AdaptiveSound(it.single() != 0)) },
         ConfigIds.SMART_ANC to ConfigCodec(1) { listOf(ProtocolEvent.SmartAnc(it.single() != 0)) },
-        ConfigIds.SCENE to ConfigCodec(1) { listOf(ProtocolEvent.SceneChanged(Scene.fromWire(it.single()))) },
+        // 场景以两种长度出现：读取回 1 个值字节，通知额外带一个字节（疑似来源），此处只取第一个。
+        ConfigIds.SCENE to ConfigCodec(1, maxWidth = 2) { values ->
+            listOf(ProtocolEvent.SceneChanged(Scene.fromWire(values.first())))
+        },
         ConfigIds.SOUND_MODE to ConfigCodec(2) { listOf(ProtocolEvent.SoundModeChanged(SoundMode(it[0], it[1]))) },
         ConfigIds.AUDIO_MODE to ConfigCodec(1) { listOf(ProtocolEvent.AudioModeChanged(it.single())) },
         // Write-only port: no read-back on 0x1D itself, the state comes from 0x1E.
@@ -56,5 +64,18 @@ internal object ConfigDictionary {
         ConfigIds.SOUND_PRESET to ConfigCodec(1) { listOf(ProtocolEvent.SoundPresetChanged(SoundPreset.fromWire(it.single()))) },
         ConfigIds.DEVICE_TIME to ConfigCodec(4),
         ConfigIds.COMPAT_FLAG to ConfigCodec(1),
+        ConfigIds.FIRMWARE to ConfigCodec(4) { values ->
+            listOf(ProtocolEvent.FirmwareVersion(firmwareString(values)))
+        },
     )
+
+    /**
+     * `12 37` → "1.2.3.7": each BCD nibble is one version component. The record is four bytes on
+     * hardware and the second pair repeats the first (one copy per earbud), so only the first two
+     * bytes are used.
+     */
+    private fun firmwareString(values: List<Int>): String =
+        values.take(2)
+            .flatMap { value -> listOf((value shr 4) and 0x0F, value and 0x0F) }
+            .joinToString(".") { "%X".format(it) }
 }

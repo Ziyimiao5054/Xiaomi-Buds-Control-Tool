@@ -12,12 +12,21 @@ package dev.mibuds.control.data
 object BudsDeviceMatcher {
 
     /**
-     * `REDMI Buds 8 Pro`, `Redmi Buds 4 Pro`, `Xiaomi Buds 4`, `Mi True Wireless Earphones 2` …
-     * Case-insensitive; requires a buds/earbuds product word next to the vendor word.
+     * Matches a vendor word plus an earbud product word, in either language:
+     *
+     * - English: `REDMI Buds 8 Pro`, `Xiaomi Buds 4`, `Mi True Wireless Earphones 2`,
+     *   `Redmi AirDots 3`
+     * - Chinese: `小米真无线降噪耳机`, `红米蓝牙耳机`, `小米耳塞`
+     *
+     * Bare vendor names and unrelated products (`Mi Band 8`, `小米手环`, `Xiaomi Pad 6`) are
+     * rejected, so the app never locks onto a watch, band or tablet.
      */
-    val TARGET_NAME_PATTERN = Regex(
-        pattern = """(?i)\b(redmi|xiaomi)\b.*\b(buds|earbuds)\b|\bmi\s+(true\s+wireless|air\s*\d)""",
-    )
+    private const val VENDOR = """(redmi|xiaomi|\bmi\b|小米|红米)"""
+
+    private const val PRODUCT =
+        """(buds|earbuds|e?arphones?|headphones?|airdots|air\s*\d|真无线|耳机|耳塞)"""
+
+    val TARGET_NAME_PATTERN = Regex(pattern = "(?i)$VENDOR.*$PRODUCT")
 
     fun isTargetName(name: String?): Boolean {
         val candidate = name?.trim().orEmpty()

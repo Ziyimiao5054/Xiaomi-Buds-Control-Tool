@@ -1,5 +1,6 @@
 package dev.mibuds.control.session
 
+import dev.mibuds.control.util.AppLog
 import dev.mibuds.control.data.AncLevels
 import dev.mibuds.control.data.AncMode
 import dev.mibuds.control.data.AudioMode
@@ -72,11 +73,14 @@ class BudsSession(
         initialized = false
         // A reconnect must not wipe what the UI already knows: the values stay until fresh
         // read-backs arrive, so a short channel drop does not make the screen jump around.
-        _state.update {
-            it.copy(
+        _state.update { current ->
+            val switchedDevice = address != null && address != current.address
+            current.copy(
                 connection = ConnectionPhase.Handshaking,
-                deviceName = name ?: it.deviceName,
-                address = address ?: it.address,
+                // A different earbud gets its own name; reconnecting the same one keeps the last
+                // known label when the stack cannot provide it right now.
+                deviceName = if (switchedDevice) name ?: address else name ?: current.deviceName,
+                address = address ?: current.address,
                 lastError = null,
             )
         }
@@ -89,9 +93,16 @@ class BudsSession(
         _state.update {
             it.copy(
                 connection = if (reason == null) ConnectionPhase.Idle else ConnectionPhase.Failed,
-                lastError = reason,
+                lastError = reason?.let(::friendlyReason),
             )
         }
+    }
+
+    /** Keeps decoder jargon out of the interface; the raw text still goes to logcat. */
+    private fun friendlyReason(reason: String): String = when {
+        reason.contains("unknown message", ignoreCase = true) -> "耳机返回了无法识别的数据"
+        reason.contains("0x", ignoreCase = true) -> "耳机返回了无法识别的数据"
+        else -> reason
     }
 
     fun onFailure(message: String) {
@@ -291,6 +302,10 @@ class BudsSession(
                     gestures = event.bindings.associateBy { it.type },
                     gestureConfigHex = null,
                 )
+            }
+
+            is ProtocolEvent.FirmwareVersion -> _state.update { current ->
+                current.copy(firmwareVersion = event.version)
             }
 
             is ProtocolEvent.LongPressMaskChanged -> _state.update { current ->
@@ -540,6 +555,18 @@ class BudsSession(
         _state.update { it.copy(longPressMask = left to right) }
         send(codec.writeLongPressMask(nextSequence(), left, right))
         send(codec.getConfigs(nextSequence(), listOf(ConfigIds.LONG_GESTURES)))
+    }
+
+    /**
+     * Asks the earbuds about every configuration id in [range] and lets the replies settle into
+     * `extraConfigs`. On a different model this is how we discover ids this firmware supports but
+     * the app does not know yet — no HCI capture required.
+     */
+    fun sweepConfigs(range: IntRange = 0x01..0x7F) {
+        AppLog.i("BudsSession", "config sweep ${range.first}..${range.last}")
+        range.chunked(24).forEach { chunk ->
+            send(codec.getConfigs(nextSequence(), chunk))
+        }
     }
 
     fun setFindBuds(start: Boolean) {

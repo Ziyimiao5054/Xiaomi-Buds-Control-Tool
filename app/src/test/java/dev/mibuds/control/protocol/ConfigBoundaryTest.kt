@@ -1,12 +1,32 @@
 package dev.mibuds.control.protocol
 
 import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.Scene
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Boundary contracts for untrusted device payloads; existing oracle tests remain unchanged. */
 class ConfigBoundaryTest {
     private val codec = Buds8ProCodec()
+
+    @Test fun `scene arrives with one or two value bytes`() {
+        // GET reply: id + one byte. Notify: id + scene + one extra byte (captured on hardware).
+        assertEquals(
+            ProtocolEvent.SceneChanged(Scene.OFF),
+            codec.parseConfigPayload("03006700".hexToBytes()).single(),
+        )
+        assertEquals(
+            ProtocolEvent.SceneChanged(Scene.OFF),
+            codec.parseConfigPayload("0400670002".hexToBytes()).single(),
+        )
+    }
+
+    @Test fun `firmware record decodes BCD nibbles`() {
+        assertEquals(
+            ProtocolEvent.FirmwareVersion("1.2.3.7"),
+            codec.parseConfigPayload("06004712371237".hexToBytes()).single(),
+        )
+    }
 
     @Test fun `complete records survive a truncated tail`() {
         val events = codec.parseConfigPayload("03006601090002".hexToBytes())

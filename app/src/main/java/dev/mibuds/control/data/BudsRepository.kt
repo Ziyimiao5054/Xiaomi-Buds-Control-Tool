@@ -1,5 +1,6 @@
 package dev.mibuds.control.data
 
+import dev.mibuds.control.util.AppLog
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.content.Context
@@ -81,8 +82,11 @@ class BudsRepository private constructor(context: Context) {
                 .onSuccess {
                     synchronized(connectionLock) {
                         if (ticket == generation) {
-                            Log.d("BudsRepository", "control channel open, handshaking with ${device.address}")
-                            session.onConnected(device.name, device.address)
+                            // The name is read from the Bluetooth stack on every attach: it is not a
+                            // constant, and a different earbud must not inherit the previous one.
+                            val label = deviceLabel(device)
+                            AppLog.d("BudsRepository", "control channel open, handshaking with $label")
+                            session.onConnected(label, device.address)
                         } else newLink.close()
                     }
                 }
@@ -92,11 +96,18 @@ class BudsRepository private constructor(context: Context) {
         }
     }
 
+    /** Bluetooth name of the connected earbud, falling back to the system alias. */
+    @SuppressLint("MissingPermission")
+    private fun deviceLabel(device: BluetoothDevice): String? =
+        runCatching { device.name }.getOrNull()
+            ?: runCatching { device.alias }.getOrNull()
+            ?: device.address
+
     private fun channelFailed(ticket: Long, device: BluetoothDevice, attempt: Int, cause: Throwable?): Unit =
         synchronized(connectionLock) {
             if (ticket != generation) return
             val failedGeneration = ++generation
-            Log.w("BudsRepository", "control channel closed (attempt $attempt): ${cause?.message ?: "EOF"}")
+            AppLog.w("BudsRepository", "control channel closed (attempt $attempt): ${cause?.message ?: "EOF"}")
             session.detach()
             link?.close()
             link = null
@@ -111,7 +122,7 @@ class BudsRepository private constructor(context: Context) {
                         if (generation == failedGeneration &&
                             device.address in watcher.attachedAddresses && attachedAddress == device.address
                         ) {
-                            Log.d("BudsRepository", "reopening control channel, attempt ${attempt + 1}")
+                            AppLog.d("BudsRepository", "reopening control channel, attempt ${attempt + 1}")
                             openChannel(device, attempt + 1)
                         }
                     }
@@ -185,6 +196,9 @@ class BudsRepository private constructor(context: Context) {
     fun setHeadTracking(enabled: Boolean) = session.setHeadTracking(enabled)
 
     fun setFindBuds(start: Boolean) = session.setFindBuds(start)
+
+    /** Discovery helper for other models: ask every configuration id and keep the answers. */
+    fun sweepConfigs() = session.sweepConfigs()
 
     fun clearTransientMessages() = session.clearTransientMessages()
 

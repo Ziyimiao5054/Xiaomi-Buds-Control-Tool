@@ -395,6 +395,23 @@ class BudsSessionTest {
     }
 
     @Test
+    fun `switching to another earbud replaces the displayed name`() {
+        connect()
+        session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
+        assertEquals("REDMI Buds 8 Pro", session.state.value.deviceName)
+
+        // A different device: the old label must not survive, even if the stack reports no name.
+        session.onConnected(null, "AA:BB:CC:DD:EE:FF")
+        assertEquals("AA:BB:CC:DD:EE:FF", session.state.value.deviceName)
+        assertEquals("AA:BB:CC:DD:EE:FF", session.state.value.address)
+
+        // Reconnecting the same device keeps the label that is already known.
+        session.onConnected("Redmi Buds 6", "AA:BB:CC:DD:EE:FF")
+        session.onConnected(null, "AA:BB:CC:DD:EE:FF")
+        assertEquals("Redmi Buds 6", session.state.value.deviceName)
+    }
+
+    @Test
     fun `reconnect keeps known state while handshaking`() {
         connect()
         session.handle(

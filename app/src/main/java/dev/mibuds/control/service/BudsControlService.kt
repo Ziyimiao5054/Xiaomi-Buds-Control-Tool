@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.mibuds.control.R
 import dev.mibuds.control.data.BudsRepository
+import dev.mibuds.control.permissions.hasConnectPermission
+import dev.mibuds.control.util.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,13 +89,29 @@ class BudsControlService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
 
+    /**
+     * A `connectedDevice` foreground service requires BLUETOOTH_CONNECT at run time. Starting it
+     * before the user grants that permission throws SecurityException and kills the process, so
+     * the call is guarded and the service simply stops instead of taking the app down with it.
+     */
     private fun startInForeground(text: String) {
+        if (!hasConnectPermission(this)) {
+            AppLog.w(TAG, "foreground start skipped: BLUETOOTH_CONNECT not granted")
+            stopSelf()
+            return
+        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(text), type)
+        val started = runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(text), type)
+        }
+        started.onFailure { error ->
+            AppLog.e(TAG, "foreground start failed", error)
+            stopSelf()
+        }
     }
 
     private fun notify(text: String) {
@@ -102,13 +120,24 @@ class BudsControlService : Service() {
     }
 
     companion object {
+        private const val TAG = "BudsControlService"
         private const val CHANNEL_ID = "buds_connection"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "dev.mibuds.control.action.STOP"
 
+        /**
+         * Only starts the service when the permissions its foreground type needs are present:
+         * `startForegroundService` commits the process to calling `startForeground` within a few
+         * seconds, and that call cannot succeed without them.
+         */
         fun start(context: Context) {
-            val intent = Intent(context, BudsControlService::class.java)
-            context.startForegroundService(intent)
+            if (!hasConnectPermission(context)) {
+                AppLog.w(TAG, "service not started: BLUETOOTH_CONNECT not granted")
+                return
+            }
+            runCatching {
+                context.startForegroundService(Intent(context, BudsControlService::class.java))
+            }.onFailure { AppLog.e(TAG, "startForegroundService failed", it) }
         }
 
         fun stop(context: Context) {

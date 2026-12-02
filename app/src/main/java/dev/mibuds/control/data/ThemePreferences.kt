@@ -24,8 +24,22 @@ class ThemePreferences private constructor(context: Context) {
         _dynamicColor.value = enabled
     }
 
+    private val _themeMode = MutableStateFlow(
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, null) ?: "") }
+            .getOrDefault(ThemeMode.SYSTEM),
+    )
+
+    /** Follow the system, or force dark / light regardless of the system setting. */
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _themeMode.value = mode
+    }
+
     companion object {
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_THEME_MODE = "theme_mode"
 
         @Volatile
         private var instance: ThemePreferences? = null

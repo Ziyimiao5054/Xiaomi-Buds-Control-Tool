@@ -156,6 +156,9 @@ data class BudsUiState(
 
     // Device info (opcode 0x02)
     val productString: String? = null,
+
+    /** Firmware version decoded from the configuration record, e.g. `1.2.3.7`. */
+    val firmwareVersion: String? = null,
     val deviceRecords: List<DeviceRecord> = emptyList(),
 
     // Run info (opcode 0x09)
@@ -271,6 +274,13 @@ object Eq {
 
     fun decodeGain(raw: Int): Int =
         if (raw and 0x80 != 0) -(raw and 0x7F) else raw and 0x7F
+}
+
+/** Light / dark appearance, or follow the system setting. */
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    DARK("深色"),
+    LIGHT("浅色"),
 }
 
 /** Which earbud a setting applies to. */
