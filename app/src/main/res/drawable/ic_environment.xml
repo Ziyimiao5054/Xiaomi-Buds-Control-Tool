@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Symbol, converted from the owner-provided SVG. Tint comes from Compose Icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M11.25,21.32q-0.88,0-1.76-0.22T7.75,20.46q0.29-2.66 1.65-4.94t3.4-4.05q-2.39,1.31-4.14,3.37T6.31,19.53q-0.12-0.09-0.22-0.18T5.87,19.13q-1.06-1.08-1.62-2.41T3.68,13.95q0-1.57 0.61-3T6.02,8.42q1.84-1.84 4.74-2.4t8.45-0.17q0.4,5.47-0.17,8.38t-2.41,4.76q-1.12,1.13-2.51,1.73t-2.87,0.6Z" />
+</vector>

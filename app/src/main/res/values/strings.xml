@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小米耳机控制</string>
+    <string name="app_name_short">耳机控制</string>
+    <string name="notification_channel_name">耳机连接</string>
+    <string name="notification_channel_desc">保持与耳机的控制通道连接</string>
+    <string name="notification_title">耳机控制</string>
+</resources>

@@ -1,0 +1,68 @@
+package dev.mibuds.control.protocol
+
+import dev.mibuds.control.data.AncMode
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Boundary contracts for untrusted device payloads; existing oracle tests remain unchanged. */
+class ConfigBoundaryTest {
+    private val codec = Buds8ProCodec()
+
+    @Test fun `complete records survive a truncated tail`() {
+        val events = codec.parseConfigPayload("03006601090002".hexToBytes())
+        assertEquals(listOf(ProtocolEvent.SmartAnc(true)), events)
+    }
+
+    @Test fun `short known records stay raw and do not consume following record`() {
+        val events = codec.parseConfigPayload("02000b03002901".hexToBytes())
+        assertEquals(ProtocolEvent.RawConfig(0x0B, "0b"), events[0])
+        assertEquals(ProtocolEvent.AdaptiveSound(true), events[1])
+    }
+
+    @Test fun `unknown categories and ids retain unsigned bytes`() {
+        val events = codec.parseConfigPayload("0380feff0300ff80".hexToBytes())
+        assertEquals(ProtocolEvent.RawRecord(128, "feff"), events[0])
+        assertEquals(ProtocolEvent.RawConfig(255, "ff80"), events[1])
+    }
+
+    @Test fun `status categories distinguish mode from battery including unknown slots`() {
+        val events = codec.parseStatusReport("0204020400ffe455".hexToBytes())
+        assertEquals(ProtocolEvent.AmbientMode(AncMode.TRANSPARENCY), events[0])
+        assertEquals(2, (events[1] as ProtocolEvent.Batteries).batteries.size)
+    }
+
+    @Test fun `zero length ends malformed payload without reinterpreting the tail`() {
+        assertTrue(codec.parseConfigPayload("0003006601".hexToBytes()).isEmpty())
+    }
+
+    @Test fun `all single record truncations are safe`() {
+        val payload = "04000b0113".hexToBytes()
+        for (size in 0 until payload.size) {
+            assertTrue(codec.parseConfigPayload(payload.copyOf(size)).isEmpty())
+        }
+        assertEquals(2, codec.parseConfigPayload(payload).size)
+    }
+
+    @Test fun `query sequences wrap unsigned and empty query emits nothing`() {
+        val frames = BudsFrame.split(codec.getConfigs(254.toByte(), listOf(0x29, 0x66, 0x67)))
+        assertEquals(listOf(254, 255, 0), frames.map { it.sequence.toInt() and 255 })
+        assertEquals(0, codec.getConfigs(0, emptyList()).size)
+    }
+
+    @Test fun `invalid experimental token is refused`() {
+        assertThrows(IllegalArgumentException::class.java) { codec.setSessionToken(0, ByteArray(3)) }
+    }
+
+    @Test fun `token command matches complete captured frame`() {
+        assertArrayEquals(
+            "fedcbac4f200081d0600286b0fd9f9ef".hexToBytes(),
+            codec.setSessionToken(0x1D, "6b0fd9f9".hexToBytes()),
+        )
+    }
+
+    @Test fun `confirmation reply has one byte while request has two`() {
+        // Both directions use opcode 51, but their payloads differ (raw app-handshake capture).
+        assertArrayEquals("fedcba04510003000101ef".hexToBytes(), codec.authConfirmAck(1))
+        assertArrayEquals("fedcbac4510003010100ef".hexToBytes(), codec.authConfirmed(1))
+    }
+}

@@ -1,0 +1,33 @@
+MiBudsControl — 第三方组件与许可声明
+=====================================
+
+本应用包含以下第三方组件，按各自许可证使用：
+
+AndroidX / Jetpack Compose（material3、ui、foundation、activity、lifecycle、core）
+  版权所有 (C) The Android Open Source Project
+  许可证：Apache License 2.0
+  https://www.apache.org/licenses/LICENSE-2.0
+
+Kotlin / kotlinx.coroutines
+  版权所有 (C) JetBrains s.r.o.
+  许可证：Apache License 2.0
+
+Material Symbols（图标 ic_noise_aware、ic_equalizer）
+  版权所有 (C) Google LLC
+  许可证：Apache License 2.0
+  https://fonts.google.com/icons
+
+JUnit 4（仅单元测试，不随应用分发）
+  许可证：Eclipse Public License 1.0
+
+
+项目代码与协议实现
+----------------------
+
+项目原创代码按根目录 LICENSE（MIT）授权；上述第三方组件保留各自许可证。
+协议当前实现为独立实现，输入为实机抓包、RE 报告及 SAFER+ 算法描述。
+本轮配置编解码重写未打开上游源码；会话与 RFCOMM 为既有自研实现。
+报告包含早期参考实现交叉验证的历史记录，具体来源边界及验证见
+docs/70-协议层重写方案.md 和 docs/90-clean-room验收.md。
+工具链、refs 调研资料及业主提供的 logo 不因项目 MIT 声明而重新授权；
+logo 来源与授权仍待业主补充。详见 docs/60-许可证审计.md。

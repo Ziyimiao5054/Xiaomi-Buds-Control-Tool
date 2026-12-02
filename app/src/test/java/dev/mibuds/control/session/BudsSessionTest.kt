@@ -1,0 +1,292 @@
+package dev.mibuds.control.session
+
+import dev.mibuds.control.data.AncLevels
+import dev.mibuds.control.data.AncMode
+import dev.mibuds.control.data.ConnectionPhase
+import dev.mibuds.control.data.Scene
+import dev.mibuds.control.protocol.BudsFrame
+import dev.mibuds.control.protocol.BudsMessage
+import dev.mibuds.control.protocol.MessageType
+import dev.mibuds.control.protocol.Opcode
+import dev.mibuds.control.protocol.hexToBytes
+import dev.mibuds.control.protocol.toHex
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * End-to-end protocol test with a fake REDMI Buds 8 Pro: the test plays the earbud side and
+ * asserts both the frames the phone emits and the state it ends up in.
+ */
+class BudsSessionTest {
+
+    private val sent = mutableListOf<ByteArray>()
+    private val session = BudsSession().apply { attach { sent += it } }
+
+    private fun emitted(): List<BudsMessage> = sent.flatMap { BudsFrame.split(it) }
+
+    private fun lastMessage(): BudsMessage = emitted().last()
+
+    private fun connect() {
+        session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
+        // Earbud answers our challenge, then asks for confirmation.
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.AUTH_CHALLENGE.code, 0x00, byteArrayOf(0x01)))
+        session.handle(BudsMessage(MessageType.EARBUDS_REQUEST, Opcode.AUTH_CONFIRM.code, 0x01, byteArrayOf(0x01)))
+    }
+
+    @Test
+    fun `handshake acknowledges and initialises`() {
+        session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
+        assertEquals(1, sent.size)
+        val challenge = lastMessage()
+        assertEquals(Opcode.AUTH_CHALLENGE, challenge.opcode)
+        assertEquals(17, challenge.payload.size)
+
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.AUTH_CHALLENGE.code, 0x00, byteArrayOf(0x01)))
+        assertEquals(Opcode.AUTH_CONFIRM, lastMessage().opcode)
+
+        val before = emitted().size
+        session.handle(
+            BudsMessage(MessageType.EARBUDS_REQUEST, Opcode.AUTH_CONFIRM.code, 0x01, byteArrayOf(0x01)),
+        )
+        val frames = emitted().drop(before)
+        assertEquals(Opcode.AUTH_CONFIRM, frames[0].opcode)
+        assertEquals(MessageType.RESPONSE, frames[0].type)
+        assertEquals(Opcode.GET_DEVICE_INFO, frames[1].opcode)
+        assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[2].opcode)
+
+        val configs = frames.drop(3)
+        assertEquals(13, configs.size)
+        assertTrue(configs.all { it.opcode == Opcode.GET_CONFIG })
+        assertEquals(
+            listOf(0x02, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
+            configs.map { it.payload[1].toInt() and 0xFF },
+        )
+        assertEquals("0002", configs[0].payload.toHex())
+    }
+
+    @Test
+    fun `device info makes the session ready`() {
+        connect()
+        val ascii = "vela os earbuds".toByteArray(Charsets.US_ASCII)
+        val payload = byteArrayOf((ascii.size + 1).toByte(), 0x00) + ascii
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x02, payload))
+
+        assertEquals(ConnectionPhase.Ready, session.state.value.connection)
+        assertEquals("vela os earbuds", session.state.value.productString)
+    }
+
+    @Test
+    fun `every notification is acknowledged`() {
+        connect()
+
+        val before = emitted().size
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x10,
+                "03006601".hexToBytes(),
+            ),
+        )
+        assertEquals(true, session.state.value.smartAnc)
+        var ack = emitted().drop(before).single()
+        assertEquals(Opcode.NOTIFY_CONFIG, ack.opcode)
+        assertEquals(MessageType.RESPONSE, ack.type)
+        assertEquals(0x10.toByte(), ack.sequence)
+
+        val beforeBattery = emitted().size
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.REPORT_STATUS.code, 0x11,
+                "040064e455".hexToBytes(),
+            ),
+        )
+        assertEquals(100, session.state.value.leftBattery?.level)
+        ack = emitted().drop(beforeBattery).single()
+        assertEquals(Opcode.REPORT_STATUS, ack.opcode)
+
+        val beforeEvent = emitted().size
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.EARBUDS_EVENT_07.code, 0x12,
+                byteArrayOf(0x00),
+            ),
+        )
+        ack = emitted().drop(beforeEvent).single()
+        assertEquals(Opcode.EARBUDS_EVENT_07, ack.opcode)
+        assertEquals(0, ack.payload.size)
+    }
+
+    @Test
+    fun `anc level is only trusted in anc mode`() {
+        connect()
+        // mode 0 (off) with a stale level of 10 must not overwrite the stored depth.
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x20,
+                "04000b000a".hexToBytes(),
+            ),
+        )
+        assertEquals(AncMode.OFF, session.state.value.ancMode)
+        assertEquals(AncLevels.BALANCED, session.state.value.ancLevel)
+        assertEquals(false, session.state.value.ancLevelKnown)
+
+        // mode 1 with level 19 is authoritative.
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x21,
+                "04000b0113".hexToBytes(),
+            ),
+        )
+        assertEquals(AncMode.NOISE_CANCELLING, session.state.value.ancMode)
+        assertEquals(AncLevels.DEEP, session.state.value.ancLevel)
+        assertEquals(true, session.state.value.ancLevelKnown)
+    }
+
+    @Test
+    fun `smart anc locks the manual depth locally`() {
+        connect()
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x22,
+                "03006601".hexToBytes(),
+            ),
+        )
+        val before = emitted().size
+        session.setAncLevel(5)
+
+        assertEquals(before, emitted().size)
+        assertNotNull(session.state.value.lastError)
+        assertTrue(session.state.value.lastError!!.contains("锁定"))
+    }
+
+    @Test
+    fun `active scene refuses manual mode changes and reports the forced off`() {
+        connect()
+        // Scene on.
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x23,
+                "03006702".hexToBytes(),
+            ),
+        )
+        assertEquals(Scene.TRANSIT, session.state.value.scene)
+
+        // A second scene notification carrying ANC off is what the earbuds send.
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x24,
+                "04000b0000".hexToBytes(),
+            ),
+        )
+        assertTrue(session.state.value.lastEvent!!.contains("场景"))
+
+        val before = emitted().size
+        session.setAncMode(AncMode.NOISE_CANCELLING)
+        assertEquals(before, emitted().size)
+        assertTrue(session.state.value.lastError!!.contains("场景"))
+    }
+
+    @Test
+    fun `wear mask updates the wear state`() {
+        connect()
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x25,
+                "03000c13".hexToBytes(),
+            ),
+        )
+        val wear = session.state.value.wear
+        assertNotNull(wear)
+        assertEquals(true, wear!!.lidClosed)
+        assertEquals(false, wear.leftWorn)
+    }
+
+    @Test
+    fun `battery merge keeps previously known slots`() {
+        connect()
+        session.handle(statusFrame("040064e455"))
+        // 0xFF means "unknown" for the left slot, so the previous 100 % must survive.
+        session.handle(statusFrame("0400ff6455"))
+
+        val state = session.state.value
+        assertEquals(100, state.leftBattery?.level)
+        assertEquals(100, state.rightBattery?.level)
+        assertEquals(85, state.caseBattery?.level)
+    }
+
+    private fun statusFrame(hex: String): BudsMessage = BudsMessage(
+        MessageType.EARBUDS_NOTIFY,
+        Opcode.REPORT_STATUS.code,
+        0x30,
+        hex.filterNot { it == ' ' }.hexToBytes(),
+    )
+
+    @Test
+    fun `adaptive sound flips immediately and asks for a read-back`() {
+        connect()
+        val before = emitted().size
+        session.setAdaptiveSound(true)
+
+        assertEquals(true, session.state.value.adaptiveSound)
+        val frames = emitted().drop(before)
+        assertEquals(2, frames.size)
+        assertEquals(Opcode.SET_CONFIG, frames[0].opcode)
+        assertEquals("03002901", frames[0].payload.toHex())
+        assertEquals(Opcode.GET_CONFIG, frames[1].opcode)
+        assertEquals("0029", frames[1].payload.toHex())
+    }
+
+    @Test
+    fun `read-back corrects an optimistic switch value`() {
+        connect()
+        session.setAdaptiveSound(true)
+        // Firmware reports it stayed off: the device wins over the optimistic tap.
+        session.handle(
+            BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x33, "03002900".hexToBytes()),
+        )
+        assertEquals(false, session.state.value.adaptiveSound)
+    }
+
+    @Test
+    fun `smart anc and scene also read back`() {
+        connect()
+        var before = emitted().size
+        session.setSmartAnc(true)
+        assertEquals(true, session.state.value.smartAnc)
+        assertEquals("0066", emitted().drop(before)[1].payload.toHex())
+
+        before = emitted().size
+        session.setScene(Scene.TRANSIT)
+        assertEquals(Scene.TRANSIT, session.state.value.scene)
+        assertEquals("0067", emitted().drop(before)[1].payload.toHex())
+    }
+
+    @Test
+    fun `disconnect surfaces the failure reason`() {
+        connect()
+        session.onDisconnected("socket closed by peer")
+        assertEquals(ConnectionPhase.Failed, session.state.value.connection)
+        assertNotNull(session.state.value.lastError)
+    }
+
+    @Test
+    fun `reconnect resets device state`() {
+        connect()
+        session.handle(
+            BudsMessage(
+                MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x26,
+                "03006601".hexToBytes(),
+            ),
+        )
+        assertEquals(true, session.state.value.smartAnc)
+
+        session.onConnected("REDMI Buds 8 Pro", "24:B2:31:DD:C0:EE")
+        val fresh = session.state.value
+        assertEquals(false, fresh.smartAnc)
+        assertEquals(AncMode.OFF, fresh.ancMode)
+        assertNull(fresh.productString)
+        assertTrue(fresh.batteries.isEmpty())
+    }
+}

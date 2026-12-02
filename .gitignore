@@ -1,0 +1,28 @@
+.kotlin/
+# Gradle / Android
+.gradle/
+.local/
+build/
+app/build/
+local.properties
+captures/
+.cxx/
+*.iml
+.idea/
+
+# 测试产物与本机工具链
+artifacts/
+
+# 本机工具链与调研素材
+toolchain/
+refs/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# 原厂 App 截图，不在 MIT 授权范围内
+docs/frontend-assets/original-app-screen.webp
+
+# 内部逆向报告，不随仓库分发
+reports/

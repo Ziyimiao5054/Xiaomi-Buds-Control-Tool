@@ -1,0 +1,187 @@
+package dev.mibuds.control.data
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.content.Context
+import android.util.Log
+import dev.mibuds.control.protocol.BudsMessage
+import dev.mibuds.control.session.BudsSession
+import dev.mibuds.control.transport.BudsLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+
+/**
+ * Owns the control session, but never the Bluetooth link itself.
+ *
+ * Connection policy: the user connects the earbuds in **system** Bluetooth settings;
+ * [SystemLinkWatcher] reports when a matching earbud is up, and only then does this repository
+ * open the RFCOMM control channel and hand it to [BudsSession]. When the system link drops, the
+ * channel is closed. The app therefore never initiates pairing or profile connection.
+ */
+class BudsRepository private constructor(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val session = BudsSession()
+    private var link: BudsLink? = null
+    private var attachedAddress: String? = null
+    private var targetDevice: BluetoothDevice? = null
+    private val connectionLock = Any()
+    private var generation = 0L
+    private var openJob: Job? = null
+    private var retryJob: Job? = null
+
+    val state: StateFlow<BudsUiState> = session.state
+
+    private val watcher = SystemLinkWatcher(
+        context = appContext,
+        scope = scope,
+        onTargetConnected = { device -> attachTo(device) },
+        onTargetDisconnected = { address -> detachFrom(address) },
+    )
+
+    init {
+        watcher.start()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun attachTo(device: BluetoothDevice): Unit = synchronized(connectionLock) {
+        if (attachedAddress == device.address && link != null) return
+        detach()
+        attachedAddress = device.address
+        targetDevice = device
+        openChannel(device, 0)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openChannel(device: BluetoothDevice, attempt: Int) {
+        val ticket = ++generation
+
+        val newLink = BudsLink(
+            scope = scope,
+            onMessage = { message -> synchronized(connectionLock) {
+                if (generation == ticket) session.handle(message)
+            } },
+            onClosed = { cause ->
+                channelFailed(ticket, device, attempt, cause)
+            },
+        )
+        link = newLink
+        session.attach(newLink::send)
+        openJob = scope.launch {
+            runCatching { newLink.open(device) }
+                // The handshake starts only once the socket streams exist (BudsLink.send drops
+                // frames before that), and only because the system already connected the earbuds.
+                .onSuccess {
+                    synchronized(connectionLock) {
+                        if (ticket == generation) {
+                            Log.d("BudsRepository", "control channel open, handshaking with ${device.address}")
+                            session.onConnected(device.name, device.address)
+                        } else newLink.close()
+                    }
+                }
+                .onFailure { error ->
+                    if (error !is CancellationException) channelFailed(ticket, device, attempt, error)
+                }
+        }
+    }
+
+    private fun channelFailed(ticket: Long, device: BluetoothDevice, attempt: Int, cause: Throwable?): Unit =
+        synchronized(connectionLock) {
+            if (ticket != generation) return
+            val failedGeneration = ++generation
+            Log.w("BudsRepository", "control channel closed (attempt $attempt): ${cause?.message ?: "EOF"}")
+            session.detach()
+            link?.close()
+            link = null
+            session.onDisconnected(cause?.message?.takeIf { it.isNotBlank() } ?: "耳机已关闭控制通道")
+            retryJob?.cancel()
+            if (attempt < 3 && attachedAddress == device.address) {
+                retryJob = scope.launch {
+                    delay(1_500L * (attempt + 1))
+                    synchronized(connectionLock) {
+                        if (generation == failedGeneration &&
+                            device.address in watcher.attachedAddresses && attachedAddress == device.address
+                        ) {
+                            Log.d("BudsRepository", "reopening control channel, attempt ${attempt + 1}")
+                            openChannel(device, attempt + 1)
+                        }
+                    }
+                }
+            }
+        }
+
+    private fun detachFrom(address: String): Unit = synchronized(connectionLock) {
+        if (attachedAddress != address) return
+        detach()
+        session.onDisconnected(null)
+    }
+
+    private fun detach() {
+        ++generation
+        retryJob?.cancel()
+        retryJob = null
+        openJob?.cancel()
+        openJob = null
+        session.detach()
+        link?.close()
+        link = null
+        attachedAddress = null
+        targetDevice = null
+    }
+
+    /** Refresh is also the retry action: a failed session requires a fresh socket + handshake. */
+    fun refreshConfigs() = synchronized(connectionLock) {
+        if (state.value.connection == ConnectionPhase.Ready && link != null) {
+            session.refreshConfigs()
+        } else {
+            val device = targetDevice
+            if (device != null && device.address in watcher.attachedAddresses) {
+                detach()
+                attachedAddress = device.address
+                targetDevice = device
+                openChannel(device, 0)
+            } else watcher.checkNow()
+        }
+    }
+
+    fun setAncMode(mode: AncMode) = session.setAncMode(mode)
+
+    fun setAncLevel(level: Int) = session.setAncLevel(level)
+
+    fun setTransparencyLevel(level: TransparencyLevel) = session.setTransparencyLevel(level)
+
+    fun setSmartAnc(enabled: Boolean) = session.setSmartAnc(enabled)
+
+    fun setScene(scene: Scene) = session.setScene(scene)
+
+    fun setAdaptiveSound(enabled: Boolean) = session.setAdaptiveSound(enabled)
+
+    fun setSoundMode(mode: SoundMode) = session.setSoundMode(mode)
+
+    fun clearTransientMessages() = session.clearTransientMessages()
+
+    /** Experimental writes from report §10 — never sent automatically. */
+    fun sendSessionToken(token: ByteArray) = session.sendSessionToken(token)
+
+    fun sendCompatFlag() = session.sendCompatFlag()
+
+    /** Debug hook: feed a synthetic frame (screenshot/preview or replay path). */
+    fun injectMessage(message: BudsMessage) = session.handle(message)
+
+    companion object {
+        @Volatile
+        private var instance: BudsRepository? = null
+
+        fun get(context: Context): BudsRepository =
+            instance ?: synchronized(this) {
+                instance ?: BudsRepository(context).also { instance = it }
+            }
+    }
+}
