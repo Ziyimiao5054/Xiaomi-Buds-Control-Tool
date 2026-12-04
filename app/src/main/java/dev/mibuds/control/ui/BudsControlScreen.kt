@@ -88,6 +88,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.Image
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
@@ -149,6 +150,7 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -169,12 +171,14 @@ import dev.mibuds.control.data.GestureBinding
 import dev.mibuds.control.data.GestureType
 import dev.mibuds.control.data.LongPressMask
 import dev.mibuds.control.data.AncLevels
+import dev.mibuds.control.ui.theme.isDarkSurface
 import dev.mibuds.control.protocol.ConfigIds
 import dev.mibuds.control.data.AncMode
 import dev.mibuds.control.data.AudioMode
 import dev.mibuds.control.data.BatteryStatus
 import dev.mibuds.control.data.BudsUiState
 import dev.mibuds.control.data.ConnectionPhase
+import dev.mibuds.control.data.ReleaseInfo
 import dev.mibuds.control.data.Scene
 import dev.mibuds.control.data.TransparencyLevel
 import kotlin.math.roundToInt
@@ -447,18 +451,22 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions, hiddenFeat
         ) {
             Column(Modifier.padding(16.dp)) {
                 val modes = listOf(AncMode.OFF, AncMode.NOISE_CANCELLING, AncMode.TRANSPARENCY)
+                val controlsEnabled = state.ambientControlsEnabled
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 耳机在盒里或模式未读到时整体变灰，且不高亮任何一项。
+                        .alpha(if (controlsEnabled) 1f else 0.38f),
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                 ) {
                     modes.forEachIndexed { index, mode ->
-                        val selected = state.ancMode == mode
+                        val selected = controlsEnabled && state.ancMode == mode
                         ToggleButton(
                             checked = selected,
-                            onCheckedChange = { if (it) actions.setAncMode(mode) },
+                            onCheckedChange = { if (it && controlsEnabled) actions.setAncMode(mode) },
                             shapes = groupItemShapes(index, modes.size),
                             modifier = Modifier.weight(1f),
-                            enabled = !state.ambientControlsLocked,
+                            enabled = controlsEnabled && !state.ambientControlsLocked,
                         ) {
                             Icon(
                                 painter = painterResource(modeIconRes(mode)),
@@ -475,6 +483,7 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions, hiddenFeat
                 // 新高度（不叠放、不预留空白；关闭时收到 0）。内容在动画盒里垂直居中。
                 AnimatedContent(
                     targetState = state.ancMode,
+                    modifier = Modifier.alpha(if (controlsEnabled) 1f else 0.38f),
                     transitionSpec = {
                         (fadeIn(fadeSpec) + slideInVertically(offsetSpec) { h -> -h / 6 })
                             .togetherWith(fadeOut(fadeSpec) + slideOutVertically(offsetSpec) { h -> h / 6 })
@@ -528,7 +537,12 @@ private fun AmbientControls(state: BudsUiState, actions: BudsActions, hiddenFeat
                                     if (!editable) {
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            if (state.smartAnc) "智能降噪开启，档位锁定" else "设备未就绪",
+                                            when {
+                                                state.bothBudsInCase -> "耳机在盒中，降噪由耳机接管"
+                                                state.bothBudsOffEar -> "耳机已摘下，戴上后可调整"
+                                                state.smartAnc -> "智能降噪开启，档位锁定"
+                                                else -> "设备未就绪"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -1016,6 +1030,110 @@ private fun GestureSettingsScreen(
 }
 
 
+/**
+ * 更新提示：标题取 Release 标题，正文是该 Release 的介绍。
+ * 正文固定最大高度并可滚动，避免长文把弹窗顶出屏幕。
+ */
+@Composable
+fun UpdateDialog(
+    release: ReleaseInfo,
+    currentVersion: String,
+    onDownload: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(release.title.ifBlank { "发现新版本" }, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "当前版本 " + currentVersion.ifBlank { "未知" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            val body = release.body.ifBlank { "该版本没有提供更新内容。" }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(body, style = MaterialTheme.typography.bodyMedium)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDownload) { Text("前往下载") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("稍后") } },
+    )
+}
+/**
+ * 硬编码的更新日志，文案按仓库约定书写：一条一个问题，句末统一「…的问题」。
+ */
+private object Changelog {
+    val added = listOf(
+        "关于页图标与更新日志",
+        "更新检查（未完善）",
+    )
+
+    val fixed = listOf(
+        "握手时不读取耳机状态，环境声卡片默认为关闭状态的问题",
+        "耳机在盒或双耳摘下时环境声卡片没有置灰禁用的问题",
+        "电量未改用图标导致的意外换行问题",
+        "首次启动前台服务缺蓝牙权限导致闪退的问题",
+        "磁贴冷启动点击丢失的问题",
+        "模式开关状态偶现反转的问题",
+        "场景通知双字节解析失败的问题",
+        "固件版本概率未解析的问题",
+        "未知报文导致的会话中断的问题",
+        "换耳机后仍显示旧设备名的问题",
+        "触控页返回直接退出应用的问题",
+        "握手无超时，长时间停在连接中的问题",
+        "断开后仍显示上次电量与佩戴的问题",
+        "查找耳机响铃状态不会自动结束的问题",
+        "未登记的配置项写入导致闪退的问题",
+    )
+}
+@Composable
+private fun ChangelogSection(version: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("更新日志", style = MaterialTheme.typography.titleMedium)
+            Text(
+                version.ifBlank { "未知" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        ChangelogGroup("新增", Changelog.added)
+        ChangelogGroup("修复", Changelog.fixed)
+
+    }
+}
+
+@Composable
+private fun ChangelogGroup(title: String, items: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        items.forEach { line ->
+            Text(
+                "· $line",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
 /** Feature visibility: noise cancelling and transparency are fixed, everything else can be hidden. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1497,10 +1615,32 @@ private fun AboutSheet(appVersion: String, onDismiss: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 顶部图标：ic_launcher 是 adaptive-icon，painterResource 读不了，
+            // 这里用矢量前景 + 品牌底色自己拼一个。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .size(64.dp)
+                    .clip(MaterialTheme.shapes.large)
+                    .background(colorResource(R.color.ic_launcher_background)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = "小米耳机控制",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text("小米耳机控制", style = MaterialTheme.typography.headlineSmall)
                 Text(
                     "版本 " + appVersion.ifBlank { "未知" },
@@ -1520,6 +1660,9 @@ private fun AboutSheet(appVersion: String, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ChangelogSection(appVersion)
 
             OutlinedButton(
                 onClick = { licencesOpen = true },
@@ -1668,9 +1811,27 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
     // The card stays a rounded box; a MD3E burst sits where the decorative rings used to be.
     val heroShape = RoundedCornerShape(28.dp)
     val accentShape = MaterialShapes.SoftBurst.toShape()
+    // 深色模式：卡片取纯黑，装饰形状用主题色（深色），文字取 onSurface；
+    // 浅色模式维持原来的主题色底 + onPrimary 字。
+    val darkScheme = MaterialTheme.colorScheme.surface.isDarkSurface()
+    val heroContainer = when {
+        ready && darkScheme -> Color.Black
+        ready -> MaterialTheme.colorScheme.primary
+        darkScheme -> MaterialTheme.colorScheme.surfaceContainerLowest
+        else -> MaterialTheme.colorScheme.surfaceBright
+    }
+    val heroContent = when {
+        ready && darkScheme -> MaterialTheme.colorScheme.onSurface
+        ready -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     val accentColor = if (ready) {
-        // Same tint the rings used.
-        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+        if (darkScheme) {
+            // 黑底上用主题色的深色形状，保持「形状可见但不发白」。
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+        }
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     }
@@ -1688,8 +1849,8 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                 .clip(heroShape)
                 .clickable(onClick = onClick),
             shape = heroShape,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            color = heroContainer,
+            contentColor = heroContent,
         ) {
             Column(
                 modifier = Modifier
@@ -1701,21 +1862,42 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
             ) {
                 val chipColors = AssistChipDefaults.assistChipColors(
                     containerColor = Color.Transparent,
-                    labelColor = MaterialTheme.colorScheme.onSurface.readableOn(
-                        MaterialTheme.colorScheme.primary,
-                    ),
+                    labelColor = MaterialTheme.colorScheme.onSurface.readableOn(heroContainer),
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 芯片原本是纯透明，压在装饰形状上时边缘分辨不出来，这里补一圈描边。
+                val chipBorder = BorderStroke(1.dp, heroContent.copy(alpha = 0.35f))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // 换行后的行间距默认偏大，收紧一半。
+                    verticalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
                     AssistChip(
                         onClick = {},
                         label = { Text(state.deviceName ?: "未知型号") },
                         colors = chipColors,
+                        border = chipBorder,
                     )
                     if (state.batteries.isNotEmpty()) {
                         AssistChip(
                             onClick = {},
-                            label = { Text("电量 " + batterySummary(state)) },
+                            // 电量不允许换行：去掉「电量」文字，改用闪电图标 + 纯数值。
+                            label = {
+                                Text(
+                                    batterySummary(state),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            },
                             colors = chipColors,
+                            border = chipBorder,
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_battery_charging),
+                                    contentDescription = "电量",
+                                    modifier = Modifier.size(AssistChipDefaults.IconSize),
+                                )
+                            },
                         )
                     }
                     state.scene?.takeIf { it != Scene.OFF }?.let {
@@ -1723,6 +1905,7 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                             onClick = {},
                             label = { Text(it.label) },
                             colors = chipColors,
+                            border = chipBorder,
                         )
                     }
                 }
@@ -1751,6 +1934,7 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
             containerColor = Color.Transparent,
             labelColor = chipColor,
         )
+        val chipBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f))
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1773,8 +1957,8 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                 }
                 .clickable(onClick = onClick),
             shape = heroShape,
-            color = MaterialTheme.colorScheme.surfaceBright,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            color = heroContainer,
+            contentColor = heroContent,
         ) {
             Column(
                 modifier = Modifier
@@ -1784,7 +1968,11 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                     .padding(22.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // 换行后的行间距默认偏大，收紧一半。
+                    verticalArrangement = Arrangement.spacedBy((-6).dp),
+                ) {
                     AssistChip(
                         onClick = {},
                         label = {
@@ -1798,12 +1986,27 @@ private fun StatusHeroCard(state: BudsUiState, onClick: () -> Unit) {
                             )
                         },
                         colors = chipColors,
+                        border = chipBorder,
                     )
                     state.leftBattery?.let {
                         AssistChip(
                             onClick = {},
-                            label = { Text("电量 ${it.level}%") },
+                            label = {
+                                Text(
+                                    "${it.level}%",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
                             colors = chipColors,
+                            border = chipBorder,
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_battery_charging),
+                                    contentDescription = "电量",
+                                    modifier = Modifier.size(AssistChipDefaults.IconSize),
+                                )
+                            },
                         )
                     }
                 }
@@ -1860,9 +2063,10 @@ private fun groupItemShapes(index: Int, count: Int): ToggleButtonShapes = when {
     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
 }
 
+/** 只保留左右耳：三项一起写必然换行，耳机盒电量放在关于页更合适。 */
 private fun batterySummary(state: BudsUiState): String {
     fun item(battery: BatteryStatus?): String =
         if (battery == null) "--" else "${battery.level}%${if (battery.charging) "+" else ""}"
 
-    return "${item(state.leftBattery)} / ${item(state.rightBattery)} / ${item(state.caseBattery)}"
+    return "${item(state.leftBattery)} / ${item(state.rightBattery)}"
 }

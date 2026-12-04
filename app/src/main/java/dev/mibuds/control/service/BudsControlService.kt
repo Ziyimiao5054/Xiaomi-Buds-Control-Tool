@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.mibuds.control.R
 import dev.mibuds.control.data.BudsRepository
+import dev.mibuds.control.data.ConnectionPhase
 import dev.mibuds.control.permissions.hasConnectPermission
 import dev.mibuds.control.util.AppLog
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ class BudsControlService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var repository: BudsRepository
+    private var idleSince = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -46,7 +48,27 @@ class BudsControlService : Service() {
                     else -> getString(R.string.notification_title)
                 }
                 notify(text ?: getString(R.string.notification_title))
+                trackIdle(state.connection == ConnectionPhase.Ready)
             }
+        }
+    }
+
+    /**
+     * 长时间没有可用控制通道就自行退出，否则 DAEMON 式的常驻通知会一直挂着。
+     */
+    private fun trackIdle(connected: Boolean) {
+        if (connected) {
+            idleSince = 0L
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (idleSince == 0L) {
+            idleSince = now
+            return
+        }
+        if (now - idleSince >= IDLE_STOP_MS) {
+            AppLog.i(TAG, "no earbud attached for ${IDLE_STOP_MS / 60000} min, stopping")
+            stopSelf()
         }
     }
 
@@ -121,6 +143,9 @@ class BudsControlService : Service() {
 
     companion object {
         private const val TAG = "BudsControlService"
+
+        /** 空闲多久后退出前台服务。 */
+        private const val IDLE_STOP_MS = 10 * 60 * 1000L
         private const val CHANNEL_ID = "buds_connection"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "dev.mibuds.control.action.STOP"

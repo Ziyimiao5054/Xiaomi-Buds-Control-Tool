@@ -39,6 +39,7 @@ class BudsRepository private constructor(context: Context) {
     private var generation = 0L
     private var openJob: Job? = null
     private var retryJob: Job? = null
+    private var handshakeJob: Job? = null
 
     val state: StateFlow<BudsUiState> = session.state
 
@@ -89,12 +90,29 @@ class BudsRepository private constructor(context: Context) {
                             val label = deviceLabel(device)
                             AppLog.d("BudsRepository", "control channel open, handshaking with $label")
                             session.onConnected(label, device.address)
+                            startHandshakeWatchdog(ticket, device, attempt)
                         } else newLink.close()
                     }
                 }
                 .onFailure { error ->
                     if (error !is CancellationException) channelFailed(ticket, device, attempt, error)
                 }
+        }
+    }
+
+    /**
+     * 握手超时兜底：套接字建立后耳机若不回应，会话会一直停在 Handshaking，
+     * 既没有错误提示也没有重连。超过时限就按通道失败处理。
+     */
+    private fun startHandshakeWatchdog(ticket: Long, device: BluetoothDevice, attempt: Int) {
+        handshakeJob?.cancel()
+        handshakeJob = scope.launch {
+            delay(HANDSHAKE_TIMEOUT_MS)
+            val ready = state.value.connection == ConnectionPhase.Ready
+            if (!ready) {
+                AppLog.w("BudsRepository", "handshake timed out after ${HANDSHAKE_TIMEOUT_MS}ms")
+                channelFailed(ticket, device, attempt, java.io.IOException("握手超时"))
+            }
         }
     }
 
@@ -117,15 +135,19 @@ class BudsRepository private constructor(context: Context) {
             retryJob?.cancel()
             // Re-handshaking costs a full query burst, so back off further on every attempt: the
             // earbuds drop an idle control channel, and hammering them hides UI actions.
-            if (attempt < REOPEN_DELAYS_MS.size && attachedAddress == device.address) {
+            if (attachedAddress == device.address) {
+                // 三次退避用尽后不再放弃：耳机可能只是暂时忙，挂一个长周期重试继续尝试。
+                val giveUp = attempt >= REOPEN_DELAYS_MS.size
+                val wait = if (giveUp) LONG_RETRY_MS else REOPEN_DELAYS_MS[attempt]
                 retryJob = scope.launch {
-                    delay(REOPEN_DELAYS_MS[attempt])
+                    delay(wait)
                     synchronized(connectionLock) {
                         if (generation == failedGeneration &&
                             device.address in watcher.attachedAddresses && attachedAddress == device.address
                         ) {
-                            AppLog.d("BudsRepository", "reopening control channel, attempt ${attempt + 1}")
-                            openChannel(device, attempt + 1)
+                            val nextAttempt = if (giveUp) 0 else attempt + 1
+                            AppLog.d("BudsRepository", "reopening control channel, attempt $nextAttempt")
+                            openChannel(device, nextAttempt)
                         }
                     }
                 }
@@ -142,6 +164,8 @@ class BudsRepository private constructor(context: Context) {
         ++generation
         retryJob?.cancel()
         retryJob = null
+        handshakeJob?.cancel()
+        handshakeJob = null
         openJob?.cancel()
         openJob = null
         session.detach()
@@ -265,6 +289,12 @@ class BudsRepository private constructor(context: Context) {
 
         /** How long a tile tap waits for the channel to come up before giving up. */
         private const val CONNECT_WAIT_MS = 20_000L
+
+        /** 握手不应超过这个时间，超过即视为失败并进入重连退避。 */
+        private const val HANDSHAKE_TIMEOUT_MS = 4_000L
+
+        /** 退避用尽后的长周期重试间隔。 */
+        private const val LONG_RETRY_MS = 60_000L
 
         @Volatile
         private var instance: BudsRepository? = null

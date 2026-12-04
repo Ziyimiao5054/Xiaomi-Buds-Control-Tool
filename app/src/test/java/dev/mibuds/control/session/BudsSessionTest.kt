@@ -37,6 +37,78 @@ class BudsSessionTest {
     }
 
     @Test
+    fun `ambient controls stay disabled until a real mode arrives`() {
+        connect()
+        // 走完握手：设备信息应答之后才算 Ready
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x00, ByteArray(0)))
+        // 刚连上：还没读到模式，界面不该高亮任何档位
+        assertTrue(!session.state.value.ancStateKnown)
+        assertTrue(!session.state.value.ambientControlsEnabled)
+
+        // 耳机回读 0x0B = 降噪
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x01, "04000b010a".hexToBytes()))
+        assertTrue(session.state.value.ancStateKnown)
+        assertTrue(session.state.value.ambientControlsEnabled)
+        assertEquals(AncMode.NOISE_CANCELLING, session.state.value.ancMode)
+    }
+
+    @Test
+    fun `both earbuds in case disables the ambient card`() {
+        connect()
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x00, ByteArray(0)))
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x01, "04000b010a".hexToBytes()))
+        assertTrue(session.state.value.ambientControlsEnabled)
+
+        // 佩戴状态：两只都在盒（bit0 右、bit1 左，两个都置位）
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x02, "0300 0c 03".replace(" ","").hexToBytes()))
+        assertTrue(session.state.value.bothBudsInCase)
+        assertTrue(!session.state.value.ambientControlsEnabled)
+
+        // 取出并戴上右耳（bit2）才恢复
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x03, "03000c04".hexToBytes()))
+        assertTrue(!session.state.value.bothBudsInCase)
+        assertTrue(session.state.value.ambientControlsEnabled)
+    }
+
+    @Test
+    fun `both earbuds off the ear disables the ambient card`() {
+        connect()
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x00, ByteArray(0)))
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x01, "04000b010a".hexToBytes()))
+        assertTrue(session.state.value.ambientControlsEnabled)
+
+        // 佩戴掩码 0：两只都不在盒、都不在耳（摘下）
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x02, "03000c00".hexToBytes()))
+        assertTrue(session.state.value.bothBudsOffEar)
+        assertTrue(!session.state.value.ambientControlsEnabled)
+
+        // 戴回右耳（bit2）即可恢复
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.NOTIFY_CONFIG.code, 0x03, "03000c04".hexToBytes()))
+        assertTrue(session.state.value.anyBudWorn)
+        assertTrue(session.state.value.ambientControlsEnabled)
+    }
+
+    @Test
+    fun `unknown opcode stays out of the interface text`() {
+        connect()
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, 0x87.toByte(), 0x01, byteArrayOf(0x01, 0x02)))
+        val event = session.state.value.lastEvent.orEmpty()
+        assertTrue("界面文案不应包含十六进制：$event", !event.contains("0x") && !event.contains("01 02"))
+        assertTrue(event.isNotEmpty())
+    }
+
+    @Test
+    fun `disconnect clears volatile device data`() {
+        connect()
+        session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, Opcode.REPORT_STATUS.code, 0x01, "0400020304".hexToBytes()))
+        assertTrue(session.state.value.batteries.isNotEmpty())
+
+        session.onDisconnected(null)
+        assertTrue(session.state.value.batteries.isEmpty())
+        assertNull(session.state.value.wear)
+    }
+
+    @Test
     fun `mode switch shows up before the earbuds answer`() {
         connect()
         session.setAncMode(AncMode.NOISE_CANCELLING)
@@ -89,10 +161,10 @@ class BudsSessionTest {
         assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[3].opcode)
 
         val configs = frames.drop(4)
-        assertEquals(14, configs.size)
+        assertEquals(15, configs.size)
         assertTrue(configs.all { it.opcode == Opcode.GET_CONFIG })
         assertEquals(
-            listOf(0x02, 0x07, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
+            listOf(0x02, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
             configs.map { it.payload[1].toInt() and 0xFF },
         )
         assertEquals("0002", configs[0].payload.toHex())

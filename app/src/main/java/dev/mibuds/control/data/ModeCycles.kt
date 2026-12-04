@@ -16,9 +16,12 @@ object ModeCycles {
     fun nextAncToggle(current: AncMode?): AncMode =
         if (current == AncMode.NOISE_CANCELLING) AncMode.OFF else AncMode.NOISE_CANCELLING
 
-    /** Commuting tile: two states only. The airplane scene stays available inside the app. */
+    /**
+     * Commuting tile: two states only. Any active scene counts as "on", so one tap turns it off —
+     * including the airplane scene, which is otherwise chosen inside the app.
+     */
     fun nextSceneToggle(current: Scene?): Scene =
-        if (current == Scene.TRANSIT) Scene.OFF else Scene.TRANSIT
+        if (current != null && current != Scene.OFF) Scene.OFF else Scene.TRANSIT
 
     /** Custom is skipped: cycling into it would open the equaliser every fourth tap. */
     fun nextSoundPreset(current: SoundPreset?): SoundPreset {

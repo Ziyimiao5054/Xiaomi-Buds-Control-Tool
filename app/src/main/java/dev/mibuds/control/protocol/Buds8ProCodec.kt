@@ -31,8 +31,19 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
         }
     }.toByteArray()
 
-    private fun writeConfig(sequence: Byte, id: Int, vararg values: Int) =
-        request(Opcode.SET_CONFIG, sequence, ConfigDictionary.entries.getValue(id).encode(id, values))
+    /**
+     * Writes a configuration record. An id missing from the dictionary would throw inside the
+     * dictionary lookup, which killed the process when `0x1D` was written before it was registered,
+     * so an unknown id is logged and produces no frame instead.
+     */
+    internal fun writeConfig(sequence: Byte, id: Int, vararg values: Int): ByteArray {
+        val codec = ConfigDictionary.entries[id]
+        if (codec == null) {
+            android.util.Log.e("Buds8ProCodec", "write to unregistered config id 0x%02X ignored".format(id))
+            return ByteArray(0)
+        }
+        return request(Opcode.SET_CONFIG, sequence, codec.encode(id, values))
+    }
 
     fun setAncMode(sequence: Byte, mode: AncMode) =
         request(Opcode.ANC, sequence, tlv(4, byteArrayOf(mode.wire.toByte())))
@@ -175,7 +186,9 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
     fun parseStatusReport(payload: ByteArray): List<ProtocolEvent> = parseTlvs(payload).flatMap { record ->
         when {
             record.cat == 4 -> ambient(record.body)
-            record.cat == 0 && record.body.size == 3 -> listOf(ProtocolEvent.Batteries(buildMap {
+            // 只有形态像电量（每个字节是 0xFF 或 ≤100）才按电量解析，避免把别的三字节配置误读。
+            record.cat == 0 && record.body.size == 3 && record.body.all(::looksLikeBattery) -> listOf(
+                ProtocolEvent.Batteries(buildMap {
                 BatterySlot.ALL.zip(record.body.toList()).forEach { (slot, raw) ->
                     parseBattery(raw)?.let { put(slot, it) }
                 }
@@ -206,6 +219,12 @@ class Buds8ProCodec(private val auth: SaferAuth = SaferAuth()) {
             }
         }
     }
+    /** 电量字节：0xFF 表示缺失，其余低 7 位是百分比。 */
+    private fun looksLikeBattery(raw: Byte): Boolean {
+        val value = raw.toInt() and 0xFF
+        return value == 0xFF || (value and 0x7F) <= 100
+    }
+
     fun parseBattery(raw: Byte): BatteryStatus? {
         val value = raw.toInt() and 255
         return if (value == 255) null else BatteryStatus(value and 127, value and 128 != 0)

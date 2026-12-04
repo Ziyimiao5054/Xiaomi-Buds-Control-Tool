@@ -22,8 +22,13 @@ import kotlinx.coroutines.launch
  */
 abstract class BudsTileService : TileService() {
 
+    private companion object {
+        const val CLICK_DEBOUNCE_MS = 300L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observing: Job? = null
+    private var lastClickAt = 0L
 
     /** Whether the tile should render as switched on. */
     protected abstract fun isActive(state: BudsUiState): Boolean
@@ -56,6 +61,13 @@ abstract class BudsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        // 控制中心的手感容易被连点触发两次：300ms 内的重复点击视为同一次。
+        val now = System.currentTimeMillis()
+        if (now - lastClickAt < CLICK_DEBOUNCE_MS) {
+            AppLog.d("BudsTileService", "${javaClass.simpleName} click ignored (debounce)")
+            return
+        }
+        lastClickAt = now
         val repository = BudsRepository.get(this)
         val state = repository.state.value
         AppLog.d("BudsTileService", "${javaClass.simpleName} click@${System.currentTimeMillis()} connection=${state.connection}")

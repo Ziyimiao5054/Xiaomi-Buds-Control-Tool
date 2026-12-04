@@ -20,8 +20,8 @@ android {
         applicationId = "dev.mibuds.control"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.2.0"
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -65,6 +65,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        // 单元测试里 AppLog / SystemClock 这类 Android API 返回默认值，而不是抛 "not mocked"。
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {

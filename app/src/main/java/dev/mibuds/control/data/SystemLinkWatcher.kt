@@ -42,7 +42,9 @@ class SystemLinkWatcher(
     private var registered = false
     private var pollJob: Job? = null
     private var querying = false
-    private val seen = mutableSetOf<String>()
+    private var queryStartedAt = 0L
+    /** 广播线程写、轮询线程读，必须是并发安全的集合。 */
+    private val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     val attachedAddresses: Set<String> get() = seen.toSet()
 
@@ -127,8 +129,15 @@ class SystemLinkWatcher(
     /** Queries A2DP and HEADSET for already-connected matching devices. */
     fun checkNow() {
         val btAdapter = adapter ?: return
-        if (querying) return
+        // 上一次查询的回调若没来（适配器切换、系统繁忙），标志会永久卡在 true，
+        // 之后再也不 attach。这里加超时兜底。
+        if (querying) {
+            val waited = android.os.SystemClock.elapsedRealtime() - queryStartedAt
+            if (waited < QUERY_TIMEOUT_MS) return
+            AppLog.w(TAG, "profile query timed out after ${waited}ms, retrying")
+        }
         querying = true
+        queryStartedAt = android.os.SystemClock.elapsedRealtime()
         val a2dpState = runCatching {
             btAdapter.getProfileConnectionState(BluetoothProfile.A2DP)
         }.getOrDefault(BluetoothProfile.STATE_DISCONNECTED)
@@ -174,5 +183,6 @@ class SystemLinkWatcher(
     private companion object {
         const val TAG = "BudsLinkWatcher"
         const val POLL_INTERVAL_MS = 4_000L
+        const val QUERY_TIMEOUT_MS = 5_000L
     }
 }

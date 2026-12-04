@@ -9,6 +9,13 @@ import org.junit.Test
 class ConfigBoundaryTest {
     private val codec = Buds8ProCodec()
 
+    @Test fun `write to an unregistered config id produces no frame`() {
+        // 0x50 不在字典里：应返回空数组，而不是抛 NoSuchElementException 把进程带走。
+        assertTrue(codec.writeConfig(0, 0x50, 1).isEmpty())
+        // 已登记的 id 仍然正常出帧
+        assertTrue(codec.writeConfig(0, ConfigIds.SOUND_PRESET, 1).isNotEmpty())
+    }
+
     @Test fun `scene arrives with one or two value bytes`() {
         // GET reply: id + one byte. Notify: id + scene + one extra byte (captured on hardware).
         assertEquals(
@@ -18,6 +25,18 @@ class ConfigBoundaryTest {
         assertEquals(
             ProtocolEvent.SceneChanged(Scene.OFF),
             codec.parseConfigPayload("0400670002".hexToBytes()).single(),
+        )
+    }
+
+    @Test fun `ambient level reads back with one or two value bytes`() {
+        // 两字节：模式 + 档位
+        val full = codec.parseConfigPayload("04000b010a".hexToBytes())
+        assertEquals(ProtocolEvent.AmbientMode(AncMode.NOISE_CANCELLING), full[0])
+        assertEquals(ProtocolEvent.AmbientLevel(AncMode.NOISE_CANCELLING, 10), full[1])
+        // 一字节：只有模式，档位保持未知
+        assertEquals(
+            listOf(ProtocolEvent.AmbientMode(AncMode.TRANSPARENCY)),
+            codec.parseConfigPayload("03000b02".hexToBytes()),
         )
     }
 

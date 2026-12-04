@@ -30,6 +30,8 @@ internal class ConfigCodec(
     private val width: Int,
     /** Some ids are pushed with extra trailing bytes; the reader decides what to keep. */
     private val maxWidth: Int = width,
+    /** Some ids answer with fewer bytes than the write width; the reader handles the short form. */
+    private val minWidth: Int = width,
     private val read: (List<Int>) -> List<ProtocolEvent> = { emptyList() },
 ) {
     fun encode(id: Int, values: IntArray): ByteArray {
@@ -37,15 +39,22 @@ internal class ConfigCodec(
         return tlv(0, byteArrayOf(id.toByte()) + values.map(Int::toByte).toByteArray())
     }
     fun decode(values: List<Int>): List<ProtocolEvent> =
-        if (values.size in width..maxWidth) read(values) else emptyList()
+        if (values.size in minWidth..maxWidth) read(values) else emptyList()
 }
 
 internal object ConfigDictionary {
     val entries: Map<Int, ConfigCodec> = mapOf(
-        ConfigIds.AMBIENT_LEVEL to ConfigCodec(2) { values ->
-            AncMode.fromWire(values[0])?.let { mode ->
-                listOf(ProtocolEvent.AmbientMode(mode), ProtocolEvent.AmbientLevel(mode, values[1]))
-            } ?: emptyList()
+        // 写入是 (模式, 档位) 两字节；读回可能只带模式，此时只更新模式、档位保持未知。
+        ConfigIds.AMBIENT_LEVEL to ConfigCodec(2, maxWidth = 2, minWidth = 1) { values ->
+            val mode = AncMode.fromWire(values[0])
+            when {
+                mode == null -> emptyList()
+                values.size >= 2 -> listOf(
+                    ProtocolEvent.AmbientMode(mode),
+                    ProtocolEvent.AmbientLevel(mode, values[1]),
+                )
+                else -> listOf(ProtocolEvent.AmbientMode(mode))
+            }
         },
         ConfigIds.WEAR to ConfigCodec(1) { listOf(ProtocolEvent.Wear(WearState.fromMask(it.single()))) },
         ConfigIds.ADAPTIVE_SOUND to ConfigCodec(1) { listOf(ProtocolEvent.AdaptiveSound(it.single() != 0)) },

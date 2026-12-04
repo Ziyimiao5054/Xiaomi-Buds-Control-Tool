@@ -112,6 +112,9 @@ data class WearState(
 
     val leftPlacement: EarPlacement get() = placement(leftInCase, leftWorn)
 
+    /** 两只耳机都在盒里：此时耳机强制关闭降噪，界面应整体置灰。 */
+    val bothInCase: Boolean get() = leftInCase && rightInCase
+
     val rightPlacement: EarPlacement get() = placement(rightInCase, rightWorn)
 
     /** Left first, then right — the mask numbers the ears right-first, the label does not. */
@@ -173,6 +176,9 @@ data class BudsUiState(
     val ancMode: AncMode = AncMode.OFF,
     val ancLevel: Int = AncLevels.BALANCED,
     val ancLevelKnown: Boolean = false,
+
+    /** 环境声模式是否已从耳机读到过真值；未读到时界面不应高亮任何档位。 */
+    val ancStateKnown: Boolean = false,
     val transparencyLevel: TransparencyLevel? = null,
     val smartAnc: Boolean = false,
     val scene: Scene? = null,
@@ -222,6 +228,28 @@ data class BudsUiState(
     val ambientControlsLocked: Boolean
         get() = smartAnc || (scene != null && scene != Scene.OFF)
 
+    /** 两只耳机都在盒里。此时耳机强制关闭降噪，任何档位显示都会误导。 */
+    val bothBudsInCase: Boolean
+        get() = wear?.bothInCase == true
+
+    /** 至少有一只戴在耳上；佩戴状态未知时按「可用」处理，等真实上报再收紧。 */
+    val anyBudWorn: Boolean
+        get() = wear?.let { it.leftWorn || it.rightWorn } ?: true
+
+    /** 两只都摘下（且不在盒）：调整降噪没有意义。 */
+    val bothBudsOffEar: Boolean
+        get() = wear != null && !bothBudsInCase && !anyBudWorn
+
+    /**
+     * 环境声卡片是否可交互：通道就绪、模式已读到真值、耳机不在盒、且至少一只戴着。
+     * 任一不满足时整块置灰，且不高亮任何档位。
+     */
+    val ambientControlsEnabled: Boolean
+        get() = connection == ConnectionPhase.Ready &&
+            ancStateKnown &&
+            !bothBudsInCase &&
+            !bothBudsOffEar
+
     /** Cycles 沉浸音关 → 杜比 → 小米空间音频 → 沉浸音关; unknown/absent starts at the first. */
     fun nextAudioMode(): AudioMode {
         val modes = AudioMode.entries
@@ -232,8 +260,10 @@ data class BudsUiState(
     companion object {
         /** Configuration ids read right after the handshake (report §9). */
         val CONFIG_IDS = listOf(
-            0x02, 0x07, 0x0A, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37,
-            0x47, 0x5D, 0x66, 0x67, 0x68,
+            // 0x0B 必须在列：环境声模式与档位只有读它才拿得到，否则界面只能等耳机推送，
+            // 不推送时永远显示默认的「关闭」。
+            0x02, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36,
+            0x37, 0x47, 0x5D, 0x66, 0x67, 0x68,
         )
     }
 }

@@ -84,7 +84,7 @@ Requires JDK 21 and Android SDK Platform 37 (including Build-Tools 37.0.0).
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-93 unit tests cover frame encoding and decoding, the handshake algorithm, configuration parsing, the equaliser curve and the session state machine.
+113 unit tests cover frame encoding and decoding, the handshake algorithm, configuration parsing, the equaliser curve and the session state machine.
 
 > When the project path contains non-ASCII characters, set `android.overridePathCheck=true` in `gradle.properties`.
 

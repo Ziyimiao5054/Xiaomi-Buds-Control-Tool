@@ -24,6 +24,11 @@ import dev.mibuds.control.data.ThemeMode
 import dev.mibuds.control.data.ThemePreferences
 import dev.mibuds.control.permissions.missingBudsPermissions
 import dev.mibuds.control.service.BudsControlService
+import dev.mibuds.control.data.UpdateChecker
+import dev.mibuds.control.data.ReleaseInfo
+import dev.mibuds.control.ui.UpdateDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.mibuds.control.ui.BudsActions
 import dev.mibuds.control.ui.BudsControlScreen
 import dev.mibuds.control.ui.theme.MiBudsTheme
@@ -59,12 +64,53 @@ class MainActivity : ComponentActivity() {
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
-                ) { }
+                ) {
+                    // 授权结果回调后权限才真正生效，此时再启动前台服务，否则首次启动会静默跳过。
+                    if (missingBudsPermissions(context).isEmpty()) {
+                        runCatching { BudsControlService.start(context) }
+                    }
+                }
 
                 LaunchedEffect(Unit) {
                     val missing = missingBudsPermissions(context)
                     if (missing.isNotEmpty()) permissionLauncher.launch(missing)
                     runCatching { BudsControlService.start(context) }
+                }
+
+                // 启动即检查一次更新；失败静默处理，不打扰使用。
+                var pendingUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
+                LaunchedEffect(Unit) {
+                    val release = UpdateChecker.latestRelease() ?: return@LaunchedEffect
+                    if (UpdateChecker.shouldNotify(
+                            release = release,
+                            installedAtMillis = UpdateChecker.installedAt(context),
+                            currentVersion = appVersion,
+                            dismissedAtMillis = UpdateChecker.dismissedAt(context),
+                        )
+                    ) {
+                        pendingUpdate = release
+                    }
+                }
+                pendingUpdate?.let { release ->
+                    UpdateDialog(
+                        release = release,
+                        currentVersion = appVersion,
+                        onDownload = {
+                            val target = release.apkUrl ?: release.htmlUrl
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                            UpdateChecker.dismiss(context, release)
+                            pendingUpdate = null
+                        },
+                        onDismiss = {
+                            UpdateChecker.dismiss(context, release)
+                            pendingUpdate = null
+                        },
+                    )
                 }
 
                 val featurePreferences = remember { FeaturePreferences(context) }

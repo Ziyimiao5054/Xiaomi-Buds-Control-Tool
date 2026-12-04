@@ -49,7 +49,8 @@ class BudsSession(
     val state: StateFlow<BudsUiState> = _state.asStateFlow()
 
     private var sink: ((ByteArray) -> Unit)? = null
-    private var sequence: Byte = 0
+    /** UI 线程与读线程都会发帧，序号必须是原子的。 */
+    private val sequence = java.util.concurrent.atomic.AtomicInteger(0)
     private var initialized = false
     private var pendingAudioMode: AudioMode? = null
     private var pendingHeadTracking: Boolean? = null
@@ -61,6 +62,8 @@ class BudsSession(
     private var ancModeJob: Job? = null
     private var transparencyJob: Job? = null
     private var audioAttempts = 0
+    private var findBudsJob: Job? = null
+    private var sweepJob: Job? = null
 
     fun attach(sink: (ByteArray) -> Unit) {
         this.sink = sink
@@ -71,7 +74,7 @@ class BudsSession(
     }
 
     fun onConnected(name: String?, address: String?) {
-        sequence = 0
+        sequence.set(0)
         initialized = false
         // A reconnect must not wipe what the UI already knows: the values stay until fresh
         // read-backs arrive, so a short channel drop does not make the screen jump around.
@@ -92,12 +95,35 @@ class BudsSession(
 
     fun onDisconnected(reason: String?) {
         initialized = false
+        cancelPendingWork()
         _state.update {
             it.copy(
                 connection = if (reason == null) ConnectionPhase.Idle else ConnectionPhase.Failed,
                 lastError = reason?.let(::friendlyReason),
+                // 电量与佩戴随时间失效，断开后继续显示会误导（尤其换了另一副耳机时）。
+                batteries = emptyMap(),
+                wear = null,
+                findingBuds = false,
+                ancStateKnown = false,
             )
         }
+    }
+
+    /** 断开时把在途请求与定时任务一并取消，避免旧状态覆盖新会话。 */
+    private fun cancelPendingWork() {
+        pendingAudioMode = null
+        pendingPreset = null
+        pendingGains = null
+        pendingTransparency = null
+        pendingAncMode = null
+        ancModeJob?.cancel()
+        ancModeJob = null
+        transparencyJob?.cancel()
+        transparencyJob = null
+        findBudsJob?.cancel()
+        findBudsJob = null
+        sweepJob?.cancel()
+        sweepJob = null
     }
 
     /** Keeps decoder jargon out of the interface; the raw text still goes to logcat. */
@@ -149,13 +175,16 @@ class BudsSession(
             // Phone-to-earbud only; a reply here would be a firmware bug.
             Opcode.SET_CONFIG -> Unit
 
-            null -> _state.update {
-                it.copy(
-                    lastEvent = "未知操作码 0x%02X：%s".format(
+            null -> {
+                // 原文只进日志：界面上不出现十六进制。
+                AppLog.d(
+                    "BudsSession",
+                    "unknown opcode 0x%02X payload %s".format(
                         message.opcodeCode.toInt() and 0xFF,
                         message.payload.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) },
                     ),
                 )
+                _state.update { it.copy(lastEvent = "收到未知指令，已忽略") }
             }
         }
     }
@@ -185,6 +214,71 @@ class BudsSession(
 
     // ---- event application -----------------------------------------------------------
 
+
+    /**
+     * 音效预设的读回处理。
+     *
+     * 重试会发帧，属于副作用；之前它写在 `_state.update {}` 里，而 `update` 在并发下会重跑
+     * lambda，于是重试被发送两次。现在决策与副作用都在 update 之外完成。
+     */
+    private fun applySoundPreset(actual: SoundPreset?) {
+        if (actual == null) return
+        val pending = pendingPreset
+        when {
+            pending == null -> _state.update { it.copy(soundPreset = actual) }
+
+            actual == pending -> {
+                pendingPreset = null
+                _state.update { it.copy(soundPreset = actual) }
+            }
+
+            presetAttempts < PRESET_ATTEMPTS -> {
+                presetAttempts++
+                send(codec.setSoundPreset(nextSequence(), pending))
+                send(codec.getConfigs(nextSequence(), listOf(ConfigIds.SOUND_PRESET)))
+            }
+
+            else -> {
+                pendingPreset = null
+                _state.update {
+                    it.copy(
+                        soundPreset = actual,
+                        lastError = "音效预设切换未生效：耳机仍为「${actual.label}」",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 空间音频的读回处理，副作用同样放在 update 之外。 */
+    private fun applyAudioMode(value: Int) {
+        val actual = AudioMode.fromWire(value)
+        val target = pendingAudioMode
+        when {
+            target == null -> _state.update { it.copy(audioMode = actual) }
+
+            actual == target -> {
+                pendingAudioMode = null
+                _state.update { it.copy(audioMode = actual) }
+            }
+
+            audioAttempts < AUDIO_MODE_ATTEMPTS -> {
+                // 读回可能抢在写入前面，再问一次
+                audioAttempts++
+                sendAudioModeWrite(target)
+            }
+
+            else -> {
+                pendingAudioMode = null
+                _state.update {
+                    it.copy(
+                        audioMode = actual,
+                        lastError = "空间音频切换未生效：耳机仍为「${actual?.label ?: "未知"}」",
+                    )
+                }
+            }
+        }
+    }
 
     private fun apply(event: ProtocolEvent) {
         when (event) {
@@ -218,6 +312,7 @@ class BudsSession(
                     current.ancMode != AncMode.OFF
                 current.copy(
                     ancMode = event.mode,
+                    ancStateKnown = true,
                     lastEvent = if (forcedByScene) "场景生效：耳机已强制关闭降噪" else current.lastEvent,
                 )
             }
@@ -282,32 +377,7 @@ class BudsSession(
 
             is ProtocolEvent.SoundModeChanged -> _state.update { it.copy(soundMode = event.mode) }
 
-            is ProtocolEvent.SoundPresetChanged -> _state.update { current ->
-                val pending = pendingPreset
-                when {
-                    event.preset == null -> current
-                    pending == null -> current.copy(soundPreset = event.preset)
-                    event.preset == pending -> {
-                        pendingPreset = null
-                        current.copy(soundPreset = event.preset)
-                    }
-
-                    presetAttempts < PRESET_ATTEMPTS -> {
-                        presetAttempts++
-                        send(codec.setSoundPreset(nextSequence(), pending))
-                        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.SOUND_PRESET)))
-                        current
-                    }
-
-                    else -> {
-                        pendingPreset = null
-                        current.copy(
-                            soundPreset = event.preset,
-                            lastError = "音效预设切换未生效：耳机仍为「${event.preset.label}」",
-                        )
-                    }
-                }
-            }
+            is ProtocolEvent.SoundPresetChanged -> applySoundPreset(event.preset)
 
             is ProtocolEvent.EqCurveChanged -> _state.update { current ->
                 pendingGains?.let { pendingGains = null }
@@ -329,33 +399,7 @@ class BudsSession(
                 current.copy(longPressMask = event.left to event.right, longGestureConfigHex = null)
             }
 
-            is ProtocolEvent.AudioModeChanged -> _state.update { current ->
-                val actual = AudioMode.fromWire(event.value)
-                val target = pendingAudioMode
-                when {
-                    target == null -> current.copy(audioMode = actual)
-
-                    actual == target -> {
-                        pendingAudioMode = null
-                        current.copy(audioMode = actual)
-                    }
-
-                    audioAttempts < AUDIO_MODE_ATTEMPTS -> {
-                        // The read may have raced the write; ask again before giving up.
-                        audioAttempts++
-                        sendAudioModeWrite(target)
-                        current
-                    }
-
-                    else -> {
-                        pendingAudioMode = null
-                        current.copy(
-                            audioMode = actual,
-                            lastError = "空间音频切换未生效：耳机仍为「${actual?.label ?: "未知"}」",
-                        )
-                    }
-                }
-            }
+            is ProtocolEvent.AudioModeChanged -> applyAudioMode(event.value)
 
             is ProtocolEvent.HeadTrackingChanged -> applyHeadTracking(event.enabled)
 
@@ -603,27 +647,52 @@ class BudsSession(
      * `extraConfigs`. On a different model this is how we discover ids this firmware supports but
      * the app does not know yet — no HCI capture required.
      */
+    /**
+     * 分批询问配置项，每批之间留间隔：127 个 id 一次性连发会把通道压满，耳机侧也可能丢应答。
+     */
     fun sweepConfigs(range: IntRange = 0x01..0x7F) {
         AppLog.i("BudsSession", "config sweep ${range.first}..${range.last}")
-        range.chunked(24).forEach { chunk ->
-            send(codec.getConfigs(nextSequence(), chunk))
+        val chunks = range.chunked(SWEEP_CHUNK)
+        val runningScope = scope
+        if (runningScope == null) {
+            chunks.forEach { send(codec.getConfigs(nextSequence(), it)) }
+            return
+        }
+        sweepJob?.cancel()
+        sweepJob = runningScope.launch {
+            chunks.forEach { chunk ->
+                send(codec.getConfigs(nextSequence(), chunk))
+                delay(SWEEP_INTERVAL_MS)
+            }
+            _state.update { it.copy(lastEvent = "已请求 ${range.count()} 个配置项") }
         }
     }
 
+    /**
+     * 查找耳机是一次性命令，但耳机不一定回调「已停止」；界面按钮不能永远停在「响铃中」，
+     * 因此到时限自动复位。
+     */
     fun setFindBuds(start: Boolean) {
+        findBudsJob?.cancel()
+        findBudsJob = null
         _state.update { it.copy(findingBuds = start) }
         send(codec.setFindBuds(nextSequence(), start))
+        if (!start) return
+        val runningScope = scope ?: return
+        findBudsJob = runningScope.launch {
+            delay(FIND_BUDS_TIMEOUT_MS)
+            if (_state.value.findingBuds) {
+                _state.update { it.copy(findingBuds = false) }
+                send(codec.setFindBuds(nextSequence(), false))
+            }
+        }
     }
 
     fun clearTransientMessages() = _state.update { it.copy(lastError = null, lastEvent = null) }
 
     // ---- internals -------------------------------------------------------------------
 
-    private fun nextSequence(): Byte {
-        val current = sequence
-        sequence = (sequence + 1).toByte()
-        return current
-    }
+    private fun nextSequence(): Byte = sequence.getAndIncrement().toByte()
 
     private fun send(frame: ByteArray) {
         sink?.invoke(frame)
@@ -636,6 +705,13 @@ class BudsSession(
 
         /** How long the UI keeps the optimistic transparency value before falling back. */
         const val TRANSPARENCY_CONFIRM_TIMEOUT_MS = 1_200L
-    const val ANC_CONFIRM_TIMEOUT_MS = 1_500L
+        const val ANC_CONFIRM_TIMEOUT_MS = 1_500L
+
+        /** 查找耳机自动停止的时限。 */
+        const val FIND_BUDS_TIMEOUT_MS = 30_000L
+
+        /** 配置扫描：每批 id 数与批间隔。 */
+        const val SWEEP_CHUNK = 8
+        const val SWEEP_INTERVAL_MS = 60L
     }
 }

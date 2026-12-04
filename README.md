@@ -84,7 +84,7 @@ Android 应用，用于调节红米耳机的环境声、音效与设备状态。
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-单元测试共 93 条，覆盖数据帧编解码、握手算法、配置项解析、均衡曲线与会话状态。
+单元测试共 113 条，覆盖数据帧编解码、握手算法、配置项解析、均衡曲线与会话状态。
 
 > 工程路径包含非 ASCII 字符时，需在 `gradle.properties` 中设置 `android.overridePathCheck=true`。
 
