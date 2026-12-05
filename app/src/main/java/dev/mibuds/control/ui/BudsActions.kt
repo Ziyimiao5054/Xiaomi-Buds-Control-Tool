@@ -25,6 +25,7 @@ class BudsActions(
     val setSmartAnc: (Boolean) -> Unit = {},
     val setScene: (Scene) -> Unit = {},
     val setAdaptiveSound: (Boolean) -> Unit = {},
+    val setMultipoint: (Boolean) -> Unit = {},
     val setSoundMode: (SoundMode) -> Unit = {},
     val setSoundPreset: (SoundPreset) -> Unit = {},
     val setEqGain: (Int, Int) -> Unit = { _, _ -> },

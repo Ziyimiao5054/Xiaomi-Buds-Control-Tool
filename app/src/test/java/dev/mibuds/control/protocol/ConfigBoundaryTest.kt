@@ -40,6 +40,18 @@ class ConfigBoundaryTest {
         )
     }
 
+    @Test fun `multipoint writes one byte and reads back`() {
+        assertEquals("03000401".hexToBytes().toList(), codec.writeConfig(0, ConfigIds.MULTIPOINT, 1).drop(8).dropLast(1))
+        assertEquals(
+            ProtocolEvent.MultipointChanged(true),
+            codec.parseConfigPayload("03000401".hexToBytes()).single(),
+        )
+        assertEquals(
+            ProtocolEvent.MultipointChanged(false),
+            codec.parseConfigPayload("03000400".hexToBytes()).single(),
+        )
+    }
+
     @Test fun `firmware record decodes BCD nibbles`() {
         assertEquals(
             ProtocolEvent.FirmwareVersion("1.2.3.7"),

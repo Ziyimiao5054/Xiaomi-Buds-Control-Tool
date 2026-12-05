@@ -270,6 +270,7 @@ sealed interface ProtocolEvent {
     data class GesturesChanged(val bindings: List<GestureBinding>) : ProtocolEvent
     data class LongPressMaskChanged(val left: Int, val right: Int) : ProtocolEvent
     data class FirmwareVersion(val version: String) : ProtocolEvent
+    data class MultipointChanged(val enabled: Boolean) : ProtocolEvent
     data class AudioModeChanged(val value: Int) : ProtocolEvent
     data class HeadTrackingChanged(val enabled: Boolean) : ProtocolEvent
     data class RawConfig(val id: Int, val hex: String) : ProtocolEvent

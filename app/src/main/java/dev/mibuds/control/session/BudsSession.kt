@@ -391,6 +391,10 @@ class BudsSession(
                 )
             }
 
+            is ProtocolEvent.MultipointChanged -> _state.update { current ->
+                current.copy(multipoint = event.enabled)
+            }
+
             is ProtocolEvent.FirmwareVersion -> _state.update { current ->
                 current.copy(firmwareVersion = event.version)
             }
@@ -519,6 +523,14 @@ class BudsSession(
         _state.update { it.copy(scene = scene) }
         send(codec.setScene(nextSequence(), scene))
         send(codec.getConfigs(nextSequence(), listOf(ConfigIds.SCENE)))
+    }
+
+    /** 双设备连接：写一字节，耳机不推送，写完立刻读回确认。 */
+    fun setMultipoint(enabled: Boolean) {
+        _state.update { it.copy(multipoint = enabled) }
+        send(codec.writeConfig(nextSequence(), ConfigIds.MULTIPOINT, if (enabled) 1 else 0))
+        send(codec.getConfigs(nextSequence(), listOf(ConfigIds.MULTIPOINT)))
+        _state.update { it.copy(lastEvent = if (enabled) "双设备连接已开启" else "双设备连接已关闭") }
     }
 
     fun setAdaptiveSound(enabled: Boolean) {

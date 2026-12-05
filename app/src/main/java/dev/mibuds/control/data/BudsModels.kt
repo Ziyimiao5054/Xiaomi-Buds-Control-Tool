@@ -177,6 +177,9 @@ data class BudsUiState(
     val ancLevel: Int = AncLevels.BALANCED,
     val ancLevelKnown: Boolean = false,
 
+    /** 双设备连接开关；null 表示还没读到。 */
+    val multipoint: Boolean? = null,
+
     /** 环境声模式是否已从耳机读到过真值；未读到时界面不应高亮任何档位。 */
     val ancStateKnown: Boolean = false,
     val transparencyLevel: TransparencyLevel? = null,
@@ -262,7 +265,7 @@ data class BudsUiState(
         val CONFIG_IDS = listOf(
             // 0x0B 必须在列：环境声模式与档位只有读它才拿得到，否则界面只能等耳机推送，
             // 不推送时永远显示默认的「关闭」。
-            0x02, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36,
+            0x02, 0x04, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36,
             0x37, 0x47, 0x5D, 0x66, 0x67, 0x68,
         )
     }

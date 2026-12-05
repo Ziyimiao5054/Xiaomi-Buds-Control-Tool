@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
                         setSmartAnc = repository::setSmartAnc,
                         setScene = repository::setScene,
                         setAdaptiveSound = repository::setAdaptiveSound,
+                        setMultipoint = repository::setMultipoint,
                         setSoundMode = repository::setSoundMode,
                         setSoundPreset = repository::setSoundPreset,
                         setEqGain = repository::setEqGain,

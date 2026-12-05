@@ -254,6 +254,8 @@ class BudsRepository private constructor(context: Context) {
 
     fun setAdaptiveSound(enabled: Boolean) = session.setAdaptiveSound(enabled)
 
+    fun setMultipoint(enabled: Boolean) = session.setMultipoint(enabled)
+
     fun setSoundMode(mode: SoundMode) = session.setSoundMode(mode)
 
     fun setSoundPreset(preset: SoundPreset) = session.setSoundPreset(preset)

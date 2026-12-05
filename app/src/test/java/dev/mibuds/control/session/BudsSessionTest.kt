@@ -89,6 +89,25 @@ class BudsSessionTest {
     }
 
     @Test
+    fun `multipoint switch updates immediately and reads back`() {
+        connect()
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_DEVICE_INFO.code, 0x00, ByteArray(0)))
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x01, "03000400".hexToBytes()))
+        assertEquals(false, session.state.value.multipoint)
+
+        session.setMultipoint(true)
+        assertEquals(true, session.state.value.multipoint)
+
+        val opcodes = emitted().map { it.opcode }
+        assertTrue(opcodes.contains(Opcode.SET_CONFIG))
+        assertEquals(Opcode.GET_CONFIG, emitted().last().opcode)
+
+        // 耳机回读确认
+        session.handle(BudsMessage(MessageType.RESPONSE, Opcode.GET_CONFIG.code, 0x02, "03000401".hexToBytes()))
+        assertEquals(true, session.state.value.multipoint)
+    }
+
+    @Test
     fun `unknown opcode stays out of the interface text`() {
         connect()
         session.handle(BudsMessage(MessageType.EARBUDS_NOTIFY, 0x87.toByte(), 0x01, byteArrayOf(0x01, 0x02)))
@@ -161,10 +180,10 @@ class BudsSessionTest {
         assertEquals(Opcode.GET_DEVICE_RUN_INFO, frames[3].opcode)
 
         val configs = frames.drop(4)
-        assertEquals(15, configs.size)
+        assertEquals(16, configs.size)
         assertTrue(configs.all { it.opcode == Opcode.GET_CONFIG })
         assertEquals(
-            listOf(0x02, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
+            listOf(0x02, 0x04, 0x07, 0x0A, 0x0B, 0x0C, 0x1E, 0x24, 0x29, 0x36, 0x37, 0x47, 0x5D, 0x66, 0x67, 0x68),
             configs.map { it.payload[1].toInt() and 0xFF },
         )
         assertEquals("0002", configs[0].payload.toHex())

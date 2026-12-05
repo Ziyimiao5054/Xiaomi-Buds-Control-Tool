@@ -4,6 +4,8 @@ import dev.mibuds.control.data.*
 
 // Independent configuration dictionary, derived from captures + RE report (§8–10).
 object ConfigIds {
+    /** 双设备连接（multipoint）：00 关 / 01 开，无推送，只能读回确认。 */
+    const val MULTIPOINT = 0x04
     const val GESTURES = 0x02
     const val SOUND_PRESET = 0x07
     const val FIND_BUDS = 0x09
@@ -73,6 +75,9 @@ internal object ConfigDictionary {
         ConfigIds.SOUND_PRESET to ConfigCodec(1) { listOf(ProtocolEvent.SoundPresetChanged(SoundPreset.fromWire(it.single()))) },
         ConfigIds.DEVICE_TIME to ConfigCodec(4),
         ConfigIds.COMPAT_FLAG to ConfigCodec(1),
+        ConfigIds.MULTIPOINT to ConfigCodec(1) { values ->
+            listOf(ProtocolEvent.MultipointChanged(values.single() != 0))
+        },
         ConfigIds.FIRMWARE to ConfigCodec(4) { values ->
             listOf(ProtocolEvent.FirmwareVersion(firmwareString(values)))
         },

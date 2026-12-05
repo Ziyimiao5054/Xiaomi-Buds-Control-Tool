@@ -87,6 +87,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialShapes
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.Image
 import androidx.compose.material3.OutlinedTextField
@@ -217,8 +218,10 @@ fun BudsControlScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val pageSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val pageEffects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val slideSpatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val navFade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    // 页面转场统一用固定时长：弹簧曲线在不同起始条件下会给出不同手感，
+    // 这里固定成同一份（较快的那一档），保证顶部与滚动后表现一致。
+    val navFade = tween<Float>(durationMillis = 180, easing = FastOutSlowInEasing)
+    val navSlide = tween<IntOffset>(durationMillis = 180, easing = FastOutSlowInEasing)
 
     LaunchedEffect(state.lastError, state.lastEvent) {
         val message = state.lastError ?: state.lastEvent ?: return@LaunchedEffect
@@ -236,16 +239,16 @@ fun BudsControlScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer),
         enterTransition = {
-            slideInHorizontally(slideSpatial) { width -> width / 5 } + fadeIn(navFade)
+            slideInHorizontally(navSlide) { width -> width / 5 } + fadeIn(navFade)
         },
         exitTransition = {
-            slideOutHorizontally(slideSpatial) { width -> -width / 12 } + fadeOut(navFade)
+            slideOutHorizontally(navSlide) { width -> -width / 12 } + fadeOut(navFade)
         },
         popEnterTransition = {
-            slideInHorizontally(slideSpatial) { width -> -width / 12 } + fadeIn(navFade)
+            slideInHorizontally(navSlide) { width -> -width / 12 } + fadeIn(navFade)
         },
         popExitTransition = {
-            slideOutHorizontally(slideSpatial) { width -> width / 5 } + fadeOut(navFade)
+            slideOutHorizontally(navSlide) { width -> width / 5 } + fadeOut(navFade)
         },
     ) {
         composable(ROUTE_MAIN) {
@@ -322,6 +325,8 @@ fun BudsControlScreen(
         }
 
         composable(ROUTE_GESTURES) {
+            // 由本页自己消费返回：不依赖 NavHost 的预测性预览，避免滚动后落到库的默认缩放转场。
+            BackHandler(enabled = true) { navController.popBackStack() }
             GestureSettingsScreen(
                 state = state,
                 actions = actions,
@@ -1073,26 +1078,11 @@ fun UpdateDialog(
  */
 private object Changelog {
     val added = listOf(
-        "关于页图标与更新日志",
-        "更新检查（未完善）",
+        "双设备连接开关与说明",
     )
 
     val fixed = listOf(
-        "握手时不读取耳机状态，环境声卡片默认为关闭状态的问题",
-        "耳机在盒或双耳摘下时环境声卡片没有置灰禁用的问题",
-        "电量未改用图标导致的意外换行问题",
-        "首次启动前台服务缺蓝牙权限导致闪退的问题",
-        "磁贴冷启动点击丢失的问题",
-        "模式开关状态偶现反转的问题",
-        "场景通知双字节解析失败的问题",
-        "固件版本概率未解析的问题",
-        "未知报文导致的会话中断的问题",
-        "换耳机后仍显示旧设备名的问题",
-        "触控页返回直接退出应用的问题",
-        "握手无超时，长时间停在连接中的问题",
-        "断开后仍显示上次电量与佩戴的问题",
-        "查找耳机响铃状态不会自动结束的问题",
-        "未登记的配置项写入导致闪退的问题",
+        "“手势”页面返回动画在向下滑动后始终异常的问题",
     )
 }
 @Composable
@@ -1363,6 +1353,52 @@ private fun SettingsPage(
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
     ) {
+        Text(
+            text = "设备",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        )
+        val multipoint = state.multipoint
+        Box(Modifier.fillMaxWidth()) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(0, 1),
+                onClick = { if (multipoint != null) actions.setMultipoint(multipoint != true) },
+                supportingContent = {
+                    Text(
+                        when (multipoint) {
+                            null -> "未读取到当前状态"
+                            true -> "已开启：可同时连接两台设备"
+                            false -> "已关闭：仅连接当前设备"
+                        },
+                        modifier = Modifier.padding(end = 64.dp),
+                    )
+                },
+                content = { Text("双设备连接", modifier = Modifier.padding(end = 64.dp)) },
+            )
+            Switch(
+                checked = multipoint == true,
+                onCheckedChange = null,
+                enabled = multipoint != null,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+                thumbContent = {
+                    Icon(
+                        imageVector = if (multipoint == true) Icons.Filled.Check else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                },
+            )
+        }
+        Text(
+            "打开开关，连接第一个设备后长按耳机底部按钮直到机身LED白光闪烁，" +
+                "绑定第二台设备（此时第一台设备断开为正常行为），后将第一台设备重新连接即可使用双设备。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        )
+
+        Spacer(Modifier.height(20.dp))
         Text(
             text = "外观",
             style = MaterialTheme.typography.titleSmall,
